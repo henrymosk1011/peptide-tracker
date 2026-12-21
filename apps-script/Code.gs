@@ -9,6 +9,10 @@
  * A tab is picked up automatically when it has a header row that contains
  * "Date" and "Taken?". Columns are matched by header name, not position,
  * so tabs may order their columns differently.
+ *
+ * The next line limits the Google permission to this one spreadsheet instead
+ * of every spreadsheet in the account.
+ * @OnlyCurrentDoc
  */
 
 /** Where the phone app is hosted. Used to build the connect link and QR code. */
