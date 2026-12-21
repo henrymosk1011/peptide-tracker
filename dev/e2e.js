@@ -57,6 +57,7 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await shot('01-today');
   });
 
+  const lastOf = {};
   step('the injection site defaults to the last one used for that peptide', async () => {
     let checked = 0;
     for (const name of ['GLP', 'NAD+', 'DSIP', 'GHK-Cu', 'Tesamorelin', 'AHK-Cu']) {
@@ -74,11 +75,39 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
       const sel = page.locator('.site-grid .opt.on, .s-body .chips .opt.on');
       assert.equal(await sel.count(), 1, name + ' has one site selected');
       assert.equal(await sel.getAttribute('data-v'), last, name + ' repeats its last site');
+      // the last site is tagged in the picker and readable on the card without opening it
+      assert.equal(await page.locator('.opt:has(small)').getAttribute('data-v'), last);
+      if (!checked) { await page.locator('.site-grid').scrollIntoViewIfNeeded(); await shot('01a-site-picker'); }
       checked++;
       await page.locator('button[data-act="close"]').click();
       await page.waitForFunction(() => !document.querySelector('.sheet'));
+      assert.equal(await page.locator(`.dose[data-tab="${name}"] .d-last b`).textContent(), last, name + ' card shows its last site');
+      lastOf[name] = last;
     }
     assert.ok(checked >= 2, 'checked ' + checked + ' peptides');
+    await shot('01b-last-site');
+  });
+
+  step('with "Opposite side" chosen the app suggests the other side and still shows the last one', async () => {
+    const flip = (x) => (/^Left/.test(x) ? x.replace('Left', 'Right') : x.replace('Right', 'Left'));
+    await page.locator('[data-act="settings"]').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('[data-act="siteflip"][data-v="1"]').click();
+    await page.locator('button[data-act="close"]').click();
+    await page.waitForFunction(() => !document.querySelector('.sheet'));
+    for (const [name, last] of Object.entries(lastOf)) {
+      const c = page.locator(`.dose[data-tab="${name}"]`);
+      assert.equal(await c.locator('.d-last b').textContent(), last);
+      assert.ok((await c.locator('.d-line').textContent()).endsWith(flip(last)), `${name}: ${await c.locator('.d-line').textContent()}`);
+    }
+    await shot('01c-opposite-side');
+    await page.locator('[data-act="settings"]').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('[data-act="siteflip"][data-v="0"]').click();
+    await page.locator('button[data-act="close"]').click();
+    await page.waitForFunction(() => !document.querySelector('.sheet'));
+    const [name, last] = Object.entries(lastOf)[0];
+    assert.ok((await page.locator(`.dose[data-tab="${name}"] .d-line`).textContent()).endsWith(last));
   });
 
   step('one tap logs a due dose with the right values; undo puts the row back', async () => {

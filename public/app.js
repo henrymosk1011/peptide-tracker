@@ -29,7 +29,7 @@
     conn: load(LS.conn, null),
     data: null,
     outbox: load(LS.outbox, []).map((w) => Object.assign(w, { sending: false })),
-    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true }, load(LS.prefs, {})),
+    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true, siteFlip: false }, load(LS.prefs, {})),
     view: 'today',
     date: null,
     hist: 'all',
@@ -83,6 +83,10 @@
   const normSite = (s) => String(s || '').trim().replace(/\s+/g, ' ')
     .replace(/\bri?g[th]+t\b/i, 'Right').replace(/\ble?ft\b/i, 'Left')
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  const flipSite = (s) => {
+    const n = normSite(s);
+    return /^Left\b/.test(n) ? n.replace(/^Left/, 'Right') : /^Right\b/.test(n) ? n.replace(/^Right/, 'Left') : n;
+  };
   const normDose = (s) => {
     const n = num(s);
     return isNaN(n) ? String(s || '').trim() : withUnit(n, unitOf(s, 'mg'));
@@ -246,8 +250,9 @@
       f.bacWater = withUnit(Math.round(num(f.vialSize) * habit.ratio) / 100, 'mL');
       reasons.push(`Assumed ${f.bacWater} of water (${fmtNum(habit.ratio, 2)} units per mg${habit.known ? ', like your last doses' : ''}). Change it if this vial is different.`);
     }
-    // A site already written on this day's row in the sheet wins; otherwise repeat the last one used.
-    f.site = normSite(row.site || lv.site);
+    // A site already written on this day's row in the sheet wins. Otherwise the last
+    // one used, or its other side when the setting asks for that.
+    f.site = row.site ? normSite(row.site) : state.prefs.siteFlip ? flipSite(lv.site) : normSite(lv.site);
     const sameMix = same(f.dose, normDose(lv.dose || '')) && same(f.vialSize, normAmount(lv.vialSize, 'mg')) &&
       same(f.bacWater, normAmount(lv.bacWater, 'mL'));
     f.units = row.units || (sameMix && lv.units ? lv.units : autoUnits(tab, date, f));
@@ -505,7 +510,7 @@
   function doseCardHTML(tab) {
     const date = state.date, color = colorOf(tab), v = rowV(tab, date);
     const title = titleOf(tab);
-    let line, meta = [], tag = '', cls = '', checkInner = '', checkLabel;
+    let line, meta = [], tag = '', cls = '', checkInner = '', checkLabel, lastHTML = '';
     if (v.taken) {
       cls = 'taken';
       line = [v.dose && normDose(v.dose), v.units && `${v.units} units`, v.site && normSite(v.site)].filter(Boolean).join(' · ');
@@ -523,9 +528,13 @@
       checkLabel = review ? `Review and log ${title}` : `Log ${title} now`;
       const last = lastTaken(tab, date);
       if (def.reasons.length) meta.push(def.reasons[0]);
-      else if (last) meta.push(`Last ${relDay(last.d).replace(/^(Today|Yesterday|Tomorrow)$/, (m) => m.toLowerCase())}${last.v.time ? ' ' + last.v.time : ''}`);
+      if (last) {
+        const when = `${relDay(last.d).replace(/^(Today|Yesterday|Tomorrow)$/, (m) => m.toLowerCase())}${last.v.time ? ' ' + last.v.time : ''}`;
+        const site = has(tab, 'site') && last.v.site ? normSite(last.v.site) : '';
+        lastHTML = `<div class="d-last"><span>Last${site ? ` <b>${esc(site)}</b>` : ''}</span><span>${esc(when)}</span></div>`;
+      }
     }
-    if (!meta.length || v.taken) {
+    if ((!meta.length && !lastHTML) || v.taken) {
       const left = vialLeft(tab);
       const vial = v.vial || (left && left.vial);
       if (vial) meta.push(`Vial ${vial}${left && same(left.vial, vial) && left.left >= 0 ? ` · ${fmtNum(left.left)} ${left.unit} left` : ''}`);
@@ -534,8 +543,8 @@
     return `<div class="dose ${cls}" style="${tint(color)}" data-act="open" data-tab="${esc(tab.name)}" role="button" tabindex="0">
       <div class="d-main">
         <div class="d-name"><i></i><b>${esc(title)}</b>${tag}</div>
-        <div class="d-line">${esc(line)}</div>
-        <div class="d-meta">${esc(meta.join(' · '))}</div>
+        <div class="d-line">${esc(line)}</div>${lastHTML}
+        ${meta.length || !lastHTML ? `<div class="d-meta">${esc(meta.join(' · '))}</div>` : ''}
       </div>
       <button class="d-check" data-act="quick" data-tab="${esc(tab.name)}" aria-label="${esc(checkLabel)}">${checkInner}</button>
     </div>`;
@@ -795,17 +804,18 @@
     renderSheet();
   }
 
-  function siteGridHTML(tab, current) {
+  function siteGridHTML(tab, current, lastSite) {
     const seen = new Set(BASE_SITES);
     for (const r of tab.rows) if (r.v.site) seen.add(normSite(r.v.site));
     if (current) seen.add(current);
+    if (lastSite) seen.add(lastSite);
     const areas = [], other = [];
     for (const s of seen) {
       const m = s.match(/^(Left|Right) (.+)$/);
       if (!m) { other.push(s); continue; }
       if (!areas.includes(m[2])) areas.push(m[2]);
     }
-    const btn = (s, label) => `<button class="opt${same(s, current) ? ' on' : ''}" data-act="set" data-k="site" data-v="${esc(s)}">${esc(label)}</button>`;
+    const btn = (s, label) => `<button class="opt${same(s, current) ? ' on' : ''}" data-act="set" data-k="site" data-v="${esc(s)}">${esc(label)}${lastSite && same(s, lastSite) ? '<small>Last</small>' : ''}</button>`;
     return `<div class="site-grid"><span class="col-h">Left</span><span class="col-h">Right</span>
       ${areas.map((a) => btn(`Left ${a}`, a) + btn(`Right ${a}`, a)).join('')}</div>
       ${other.length ? `<div class="chips wrap">${other.map((s) => btn(s, s)).join('')}</div>` : ''}`;
@@ -835,7 +845,10 @@
         ? `<button class="hint-btn" data-act="set" data-k="units" data-v="${esc(calc)}">By the vial math this is ${esc(calc)} units. Tap to use.</button>` : '';
       html += field('Units on the syringe', stepper('units', f.units ? `${f.units} units` : '') + hint);
     }
-    if (has(tab, 'site')) html += field(tab.labels.site, siteGridHTML(tab, f.site));
+    if (has(tab, 'site')) {
+      const last = lastTaken(tab, s.date);
+      html += field(tab.labels.site, siteGridHTML(tab, f.site, last && last.v.site ? normSite(last.v.site) : ''));
+    }
     if (has(tab, 'time')) {
       html += field(tab.labels.time, `<div class="time-row"><input type="time" data-f="time" value="${esc(to24(f.time))}" aria-label="Time">
         <button class="chip" data-act="now">Now</button></div>`);
@@ -928,6 +941,8 @@
         ${field('A new day starts at', `<div class="seg">${hours}</div><p class="fine">A dose logged before this hour goes on the night before, the way your sheet already does it.</p>`)}
         ${field('One-tap logging', `<div class="seg"><button class="${p.oneTap ? 'on' : ''}" data-act="onetap" data-v="1">On</button><button class="${!p.oneTap ? 'on' : ''}" data-act="onetap" data-v="0">Off</button></div>
           <p class="fine">On: the round button logs the dose shown on the card right away. Off: it opens the details first.</p>`)}
+        ${field('Injection site suggestion', `<div class="seg"><button class="${!p.siteFlip ? 'on' : ''}" data-act="siteflip" data-v="0">Same as last</button><button class="${p.siteFlip ? 'on' : ''}" data-act="siteflip" data-v="1">Opposite side</button></div>
+          <p class="fine">The site the app picks for the next dose. Each card shows the last site used either way.</p>`)}
         ${tabs().length ? field('Dot colors', `<div class="stack">${colorsHTML()}</div><p class="fine">Saved on this phone only. Your sheet is not changed.</p>`) : ''}
         ${field('Sheet', `<p class="fine">Last synced ${esc(when)}.${state.outbox.length ? ` ${state.outbox.length} change${state.outbox.length === 1 ? '' : 's'} waiting to send.` : ''}</p>
           <div class="stack"><button class="row-btn" data-act="sync"><span>Sync now</span></button>
@@ -1104,6 +1119,7 @@
 
     rollover(el) { state.prefs.rollover = +el.dataset.h; save(LS.prefs, state.prefs); state.date = logicalToday(); renderSheet(); render(); },
     onetap(el) { state.prefs.oneTap = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
+    siteflip(el) { state.prefs.siteFlip = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
     'color-open'(el) { state.sheet.colorTab = state.sheet.colorTab === el.dataset.tab ? null : el.dataset.tab; renderSheet(); },
     'color-set'(el) { setColor(el.dataset.tab, el.dataset.hex); renderSheet(); },
     async copy(el) {

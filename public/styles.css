@@ -116,6 +116,9 @@ h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: 
 .d-line { font-size: 15px; margin-top: 5px; color: var(--text); }
 .d-meta { font-size: 13px; color: var(--muted); margin-top: 3px; min-height: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dose.review .d-meta { color: #ffd98a; white-space: normal; }
+.d-last { font-size: 13px; color: var(--muted); margin-top: 4px; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 9px; }
+.d-last span { white-space: nowrap; }
+.d-last b { font-size: 15px; font-weight: 650; color: var(--text); }
 .d-check { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; border: 2.5px solid var(--card-3); color: var(--muted); transition: transform 0.12s ease, background 0.15s ease; }
 .d-check svg { width: 26px; height: 26px; }
 .d-check:active { transform: scale(0.9); }
@@ -242,6 +245,8 @@ h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: 
 .col-h { font-size: 12px; color: var(--faint); font-weight: 600; text-align: center; }
 .opt { height: 56px; border-radius: 16px; background: var(--card-2); font-size: 16px; font-weight: 600; color: var(--muted); padding: 0 16px; }
 .opt.on { background: var(--text); color: var(--bg); }
+.opt small { margin-left: 8px; padding: 2px 7px; border-radius: 8px; background: var(--card-3); color: var(--text); font-size: 11px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; vertical-align: 1px; }
+.opt.on small { background: rgba(0, 0, 0, 0.14); color: var(--bg); }
 .opt:active { opacity: 0.8; }
 .time-row, .pair-row { display: flex; gap: 8px; align-items: center; }
 .time-row .chip, .pair-row .chip { height: 52px; border-radius: 16px; }
