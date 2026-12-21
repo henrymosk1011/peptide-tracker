@@ -46,13 +46,14 @@ Renpho has no public API, so the weight goes Renpho > Apple Health > iOS Shortcu
 4. Add the action **Get Contents of URL**:
    - URL: the Web app URL. In the app: **Settings > Scale shortcut > Copy the web app URL**.
    - Method: **POST**
-   - Request Body: **JSON** with three fields:
+   - Request Body: **JSON** with four fields:
      - `key` (Text): the app key. In the app: **Settings > Scale shortcut > Copy the key**.
      - `action` (Text): `weight`
-     - `lbs` (Number): the **Health Samples** value from the previous action
+     - `lbs` (Text): the **Health Samples** variable from the previous action, set to **Value**
+     - `date` (Text): the same variable, set to **Start Date** with the custom format `yyyy-MM-dd`
 5. Weigh yourself, open and close Renpho once, and check the Weight cell for today.
 
-The weight is only filled in when today's Weight cell is empty, so a number typed by hand is never replaced. Add a field `mode` = `overwrite` to change that. Use `kg` instead of `lbs` if the scale is set to kilograms.
+The `date` field puts each reading on the day it was taken, so a reading that reaches Apple Health late never lands on the wrong day. The weight is only filled in when that day's Weight cell is empty, so a number typed by hand is never replaced. Add a field `mode` = `overwrite` to change that. Use `kg` instead of `lbs` if the scale is set to kilograms.
 
 ## Hosting
 
