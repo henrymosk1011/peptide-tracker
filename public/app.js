@@ -759,7 +759,10 @@
     if (!$('.sheet', root)) $('#toast-root').innerHTML = ''; // a toast would sit on top of the sheet's buttons
     const keep = $('.s-body', root) ? $('.s-body', root).scrollTop : 0;
     const html = s.type === 'dose' ? doseSheetHTML(s) : s.type === 'notes' ? notesSheetHTML(s) : settingsHTML();
-    root.innerHTML = `<div class="scrim" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
+    // Refill the open sheet in place. Replacing the element would replay its slide-in on every tap.
+    const open = $('.sheet', root);
+    if (open) open.innerHTML = html;
+    else root.innerHTML = `<div class="scrim" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
     if ($('.s-body', root)) $('.s-body', root).scrollTop = keep;
   }
   const field = (label, inner, cls = '') => `<div class="field ${cls}"><label>${esc(label)}</label>${inner}</div>`;
@@ -915,11 +918,14 @@
     const root = $('#pad-root'), p = state.pad;
     if (!p) { root.innerHTML = ''; return; }
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', p.decimals === 0 ? '' : '.', '0', 'del'];
-    root.innerHTML = `<div class="scrim" data-act="pad-cancel"></div><div class="sheet pad" role="dialog" aria-modal="true">
+    const inner = `
       <div class="s-head"><div><b>${esc(p.title)}</b>${p.sub ? `<span>${esc(p.sub)}</span>` : ''}</div><button class="icon-btn" data-act="pad-cancel" aria-label="Close">${I.close}</button></div>
       <div class="pad-out${p.text ? '' : ' ph'}">${esc(p.text || p.placeholder || '0')}<small>${esc(p.unit || '')}</small></div>
       <div class="keys">${keys.map((k) => (k === '' ? '<span></span>' : `<button data-act="key" data-k="${k}" ${k === 'del' ? 'aria-label="Delete"' : ''}>${k === 'del' ? I.del : k}</button>`)).join('')}</div>
-      <div class="s-foot"><button class="btn primary grow" data-act="pad-ok" ${p.text && !isNaN(parseFloat(p.text)) ? '' : 'disabled'}>Done</button></div></div>`;
+      <div class="s-foot"><button class="btn primary grow" data-act="pad-ok" ${p.text && !isNaN(parseFloat(p.text)) ? '' : 'disabled'}>Done</button></div>`;
+    const open = $('.sheet', root);
+    if (open) open.innerHTML = inner;
+    else root.innerHTML = `<div class="scrim" data-act="pad-cancel"></div><div class="sheet pad" role="dialog" aria-modal="true">${inner}</div>`;
   }
 
   /* ---------------------------------------------------------- actions */

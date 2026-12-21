@@ -110,7 +110,12 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     assert.match(await page.locator('.sheet .banner.warn').first().textContent(), /Assumed 1\.5 mL of water/);
     assert.match(await units(), /^25 units$/);
     // Units follow the dose, and a typed value is replaced when the dose changes again.
-    await page.locator('[data-act="step"][data-k="dose"][data-d="-1"]').click();
+    // The sheet must stay the same element with the same scroll, or it visibly jumps on every tap.
+    const scrolled = await page.evaluate(() => { document.querySelector('#sheet-root .sheet').dataset.mark = '1'; const b = document.querySelector('.s-body'); b.scrollTop = 60; return b.scrollTop; });
+    assert.ok(scrolled > 0, 'the editor scrolls');
+    // Clicked from inside the page: Playwright's own click would scroll the button into view first.
+    await page.evaluate(() => document.querySelector('[data-act="step"][data-k="dose"][data-d="-1"]').click());
+    assert.deepEqual(await page.evaluate(() => [document.querySelector('#sheet-root .sheet').dataset.mark, document.querySelector('.s-body').scrollTop]), ['1', scrolled]);
     assert.match(await units(), /^22\.5 units$/);
     await page.locator('[data-act="step"][data-k="units"][data-d="1"]').click();
     assert.match(await units(), /^23\.5 units$/);
@@ -118,7 +123,9 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     assert.match(await units(), /^25 units$/);
     // A different amount of water switches to the vial maths: 15 mg in 3 mL is 5 mg/mL.
     await page.locator('[data-act="pad"][data-k="bacWater"]').click();
+    await page.evaluate(() => { document.querySelector('#pad-root .sheet').dataset.mark = '1'; });
     await page.locator('.keys [data-k="3"]').click();
+    assert.equal(await page.evaluate(() => document.querySelector('#pad-root .sheet').dataset.mark), '1');
     await shot('04-numpad');
     await page.locator('[data-act="pad-ok"]').click();
     assert.match(await units(), /^50 units$/);
