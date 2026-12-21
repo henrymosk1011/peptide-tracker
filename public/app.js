@@ -172,6 +172,13 @@
     if (rows.length) return rows[rows.length - 1];
     return tab.last && tab.last.d < date ? tab.last : null;
   }
+  // The last logged dose that recorded an amount. A row that was ticked with its
+  // details left blank still counts as the last injection (for the site and time),
+  // but the dose, units and vial are suggested from the last row that has them.
+  function lastDosed(tab, date) {
+    const rows = tabRows(tab).filter((r) => r.v.taken && r.d < date && String(r.v.dose || '').trim());
+    return rows.length ? rows[rows.length - 1] : lastTaken(tab, date);
+  }
   // How many syringe units go with 1 of dose, taken from the last logged dose of
   // this peptide. With no history: 10 units per mg, which is 10 mg per 1 mL.
   const DEFAULT_RATIO = 10;
@@ -193,7 +200,7 @@
     const d = num(f.dose);
     if (!(d > 0)) return '';
     const round = (n) => fmtNum(Math.round(n * 10) / 10, 1);
-    const last = lastTaken(tab, date), lv = last ? last.v : {};
+    const last = lastDosed(tab, date), lv = last ? last.v : {};
     const sameName = !f.peptide || !lv.peptide || String(f.peptide).trim().toLowerCase() === String(lv.peptide).trim().toLowerCase();
     const sameMix = sameName && num(f.vialSize) === num(lv.vialSize) && num(f.bacWater) === num(lv.bacWater);
     if (sameMix && num(lv.dose) > 0 && num(lv.units) > 0) return round(d * num(lv.units) / num(lv.dose));
@@ -221,8 +228,9 @@
   /** What a one-tap log would write for this tab and day, plus why it might need a look first. */
   function defaultsFor(tab, date) {
     const row = rowV(tab, date);
-    const last = lastTaken(tab, date);
-    const lv = last ? last.v : {};
+    const last = lastTaken(tab, date), dosed = lastDosed(tab, date);
+    const lv = dosed ? dosed.v : {};
+    const lastSite = last ? last.v.site : '';
     const f = {}, reasons = [];
     let vialIssue = false;
     f.peptide = row.peptide || lv.peptide || tab.name;
@@ -252,7 +260,7 @@
     }
     // A site already written on this day's row in the sheet wins. Otherwise the other
     // side from last time, or the same site again when the setting asks for that.
-    f.site = row.site ? normSite(row.site) : state.prefs.siteSame ? normSite(lv.site) : flipSite(lv.site);
+    f.site = row.site ? normSite(row.site) : state.prefs.siteSame ? normSite(lastSite) : flipSite(lastSite);
     const sameMix = same(f.dose, normDose(lv.dose || '')) && same(f.vialSize, normAmount(lv.vialSize, 'mg')) &&
       same(f.bacWater, normAmount(lv.bacWater, 'mL'));
     f.units = row.units || (sameMix && lv.units ? lv.units : autoUnits(tab, date, f));
@@ -449,9 +457,32 @@
   }
 
   /* ----------------------------------------------------------- today */
+  // The last day shown in the week strip. A swipe pins the window; it stays pinned
+  // while the chosen day is inside it, otherwise the strip follows the chosen day.
+  function stripEnd() {
+    const today = logicalToday(), sel = state.date, e = state.stripEnd;
+    if (e && sel <= e && dayDiff(sel, e) <= 6) return e;
+    state.stripEnd = null;
+    return sel > today ? sel : dayDiff(sel, today) <= 6 ? today : shift(sel, 3);
+  }
+  // dir -1 is the week before, 1 the week after. The chosen day moves with it, so it
+  // keeps its place in the row. Stops at the edge of what was loaded from the sheet.
+  const canWeek = (dir) => {
+    const to = shift(state.date, 7 * dir), today = logicalToday();
+    return to >= shift(today, -PAST_DAYS) && to <= shift(today, FUTURE_DAYS);
+  };
+  function goWeek(dir) {
+    if (!canWeek(dir)) return false;
+    state.stripEnd = shift(stripEnd(), 7 * dir);
+    state.date = shift(state.date, 7 * dir);
+    state.stripAnim = dir;
+    render();
+    state.stripAnim = 0;
+    return true;
+  }
   function stripHTML() {
     const today = logicalToday(), sel = state.date;
-    const end = sel > today ? sel : dayDiff(sel, today) <= 6 ? today : shift(sel, 3);
+    const end = stripEnd();
     let out = '';
     for (let i = 6; i >= 0; i--) {
       const d = shift(end, -i), dt = parseISO(d);
@@ -461,7 +492,7 @@
         <span class="wd">${WD[dt.getDay()][0]}</span><span class="dn">${dt.getDate()}</span><span class="dots">${dots}</span></button>`;
     }
     return `<div class="strip"><button class="chev" data-act="date" data-date="${shift(sel, -1)}" aria-label="Previous day">${I.left}</button>
-      <div class="days">${out}</div>
+      <div class="days${state.stripAnim ? (state.stripAnim > 0 ? ' in-next' : ' in-prev') : ''}">${out}</div>
       <button class="chev" data-act="date" data-date="${shift(sel, 1)}" aria-label="Next day">${I.right}</button></div>`;
   }
 
@@ -1179,7 +1210,49 @@
   }
 
   /* ----------------------------------------------------------- events */
+  // Week strip: drag it sideways. Right goes back a week, left goes forward one.
+  // Up-and-down movement is left to the page (touch-action: pan-y in the styles).
+  let drag = null, justDragged = false;
+  const dragEl = () => $('.strip .days');
+  document.addEventListener('pointerdown', (ev) => {
+    drag = null; justDragged = false;
+    if (!ev.isPrimary || (ev.pointerType === 'mouse' && ev.button !== 0) || state.sheet || state.pad) return;
+    if (ev.target.closest && ev.target.closest('.strip .days')) drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, t: ev.timeStamp, dx: 0, on: false };
+  });
+  document.addEventListener('pointermove', (ev) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+    if (!drag.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { drag = null; return; }
+      drag.on = true;
+    }
+    drag.dx = dx;
+    const el = dragEl();
+    if (!el) return;
+    // follows the finger; drags stiffly when there is no week to go to
+    const shown = canWeek(dx > 0 ? -1 : 1) ? dx : dx * 0.25;
+    el.style.transition = 'none';
+    el.style.transform = `translateX(${shown.toFixed(1)}px)`;
+    el.style.opacity = String(Math.max(0.35, 1 - Math.abs(shown) / 320));
+  });
+  const endDrag = (ev, cancelled) => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!d.on) return;
+    // A mouse drag ends with a click on the row; a finger drag does not. Swallow that one click only.
+    justDragged = ev.pointerType === 'mouse';
+    const speed = Math.abs(d.dx) / Math.max(1, ev.timeStamp - d.t);
+    const far = Math.abs(d.dx) > 56 || (Math.abs(d.dx) > 24 && speed > 0.45);
+    if (!cancelled && far && goWeek(d.dx > 0 ? -1 : 1)) return;
+    const el = dragEl();
+    if (el) { el.style.transition = 'transform 0.2s ease, opacity 0.2s ease'; el.style.transform = ''; el.style.opacity = ''; }
+  };
+  document.addEventListener('pointerup', (ev) => endDrag(ev, false));
+  document.addEventListener('pointercancel', (ev) => endDrag(ev, true));
   document.addEventListener('click', (ev) => {
+    if (justDragged && ev.target.closest('.strip')) { justDragged = false; ev.preventDefault(); return; }
     const el = ev.target.closest('[data-act]');
     if (!el || el.disabled) return;
     const fn = actions[el.dataset.act];

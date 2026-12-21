@@ -57,6 +57,65 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await shot('01-today');
   });
 
+  // A real finger drag on the week row, sent through the browser's own touch handling.
+  // By default the finger rests before lifting. With flick it lifts while still moving,
+  // and the browser then treats a tap in the next moments as "stop the fling", so wait that out.
+  const swipe = async (dx, dy = 0, flick = false) => {
+    const box = await page.locator('.strip .days').boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    const moves = flick ? 3 : 8;
+    for (let i = 1; i <= moves; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / moves, y: y + (dy * i) / moves }] });
+      if (!flick) await page.waitForTimeout(12);
+    }
+    if (!flick) await page.waitForTimeout(180);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await page.waitForTimeout(flick ? 1200 : 300);
+  };
+  const strip = () => page.evaluate(() => ({
+    first: document.querySelector('.sday').dataset.date, on: document.querySelector('.sday.on').dataset.date,
+    n: document.querySelectorAll('.sday').length, title: document.querySelector('h1').textContent,
+    style: document.querySelector('.strip .days').getAttribute('style') || '' }));
+  step('swiping the week row moves a week at a time and keeps the chosen weekday', async () => {
+    assert.deepEqual(await strip(), { first: day(-6), on: day(0), n: 7, title: 'Today', style: '' });
+    await swipe(150); // finger moves right: the week before
+    let s = await strip();
+    assert.equal(s.first, day(-13)); assert.equal(s.on, day(-7)); assert.equal(s.title, 'Thu, Jun 6');
+    await shot('01d-week-before');
+    // tapping a day in that week keeps the same week on screen
+    await page.locator(`.sday[data-date="${day(-10)}"]`).tap();
+    s = await strip();
+    assert.equal(s.first, day(-13)); assert.equal(s.on, day(-10));
+    await swipe(-150); // finger moves left: the week after
+    s = await strip();
+    assert.equal(s.first, day(-6)); assert.equal(s.on, day(-3));
+    // a short nudge or an up-and-down drag changes nothing and leaves the row where it was
+    await swipe(40);
+    await swipe(10, 140);
+    s = await strip();
+    assert.equal(s.first, day(-6)); assert.equal(s.on, day(-3));
+    assert.ok(!/translateX\((?!0)/.test(s.style), 'row snapped back: ' + s.style);
+    // but the same short distance done as a quick flick does count
+    await swipe(48, 0, true);
+    s = await strip();
+    assert.equal(s.on, day(-10)); assert.equal(s.first, day(-13));
+    await swipe(-48, 0, true);
+    s = await strip();
+    assert.equal(s.on, day(-3)); assert.equal(s.first, day(-6));
+    // forward stops where the loaded sheet data stops (3 weeks ahead)
+    for (let i = 0; i < 6; i++) await swipe(-150);
+    s = await strip();
+    assert.equal(s.on, day(18)); assert.equal(s.first, day(15));
+    for (let i = 0; i < 3; i++) await swipe(150);
+    assert.equal((await strip()).on, day(-3));
+    await page.locator(`.sday[data-date="${day(0)}"]`).tap();
+    s = await strip();
+    assert.equal(s.on, day(0)); assert.equal(s.first, day(-6)); assert.equal(s.title, 'Today'); assert.equal(s.n, 7);
+  });
+
   const lastOf = {};
   const flip = (x) => (/^Left/.test(x) ? x.replace('Left', 'Right') : x.replace('Right', 'Left'));
   const pickSite = async (v) => {
@@ -397,6 +456,20 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await page.waitForSelector('.dose');
     assert.equal(await dot(), 'rgb(239, 68, 68)');
     await shot('14-colors-today');
+  });
+
+  step('a dose ticked with its details left blank does not wipe the next suggestion', async () => {
+    srv.reset(); await open();
+    const before = await card('DSIP').locator('.d-line').textContent();
+    assert.match(before, /mg · [\d.]+ units/);
+    let d = '';
+    for (let back = 1; back < 30 && !d; back++) if (shown('DSIP', day(-back), 'Taken?') === 'TRUE') d = day(-back);
+    const site = shown('DSIP', d, 'Injection Site');
+    for (const label of ['Dosage', 'Units', 'Vial #', 'Vial Size', 'BAC Water']) cell('DSIP', d, label).clearContent();
+    await page.locator('.net').click(); await settle();
+    assert.equal(await card('DSIP').locator('.d-line').textContent(), before);
+    assert.ok(!(await card('DSIP').evaluate((el) => el.classList.contains('review'))), 'no "Missing" warning');
+    assert.equal(await card('DSIP').locator('.d-last b').textContent(), site); // the blank row is still the last injection
   });
 
   step('a wrong key is refused and says so', async () => {
