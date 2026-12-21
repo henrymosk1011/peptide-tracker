@@ -105,12 +105,27 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await shot('03-editor-new-vial');
     const vial = await page.locator('input[data-f="vial"]').inputValue();
     assert.match(vial, /^#\d+$/);
+    const units = () => page.locator('[data-act="pad"][data-k="units"] span').textContent();
+    // Water is blank in the sheet: assume this peptide's usual 10 units per mg, so 15 mg gets 1.5 mL.
+    assert.match(await page.locator('.sheet .banner.warn').first().textContent(), /Assumed 1\.5 mL of water/);
+    assert.match(await units(), /^25 units$/);
+    // Units follow the dose, and a typed value is replaced when the dose changes again.
+    await page.locator('[data-act="step"][data-k="dose"][data-d="-1"]').click();
+    assert.match(await units(), /^22\.5 units$/);
+    await page.locator('[data-act="step"][data-k="units"][data-d="1"]').click();
+    assert.match(await units(), /^23\.5 units$/);
+    await page.locator('[data-act="step"][data-k="dose"][data-d="1"]').click();
+    assert.match(await units(), /^25 units$/);
+    // A different amount of water switches to the vial maths: 15 mg in 3 mL is 5 mg/mL.
     await page.locator('[data-act="pad"][data-k="bacWater"]').click();
-    for (const k of ['1', '.', '5']) await page.locator(`.keys [data-k="${k}"]`).click();
+    await page.locator('.keys [data-k="3"]').click();
     await shot('04-numpad');
     await page.locator('[data-act="pad-ok"]').click();
-    // 2.5 mg from 15 mg in 1.5 mL = 10 mg/mL = 0.25 mL = 25 units
-    assert.match(await page.locator('[data-act="pad"][data-k="units"] span').textContent(), /^25 units$/);
+    assert.match(await units(), /^50 units$/);
+    await page.locator('[data-act="pad"][data-k="bacWater"]').click();
+    for (const k of ['1', '.', '5']) await page.locator(`.keys [data-k="${k}"]`).click();
+    await page.locator('[data-act="pad-ok"]').click();
+    assert.match(await units(), /^25 units$/);
     await page.locator('.site-grid .opt', { hasText: 'Thigh' }).first().click();
     await page.locator('[data-act="save-dose"]').click();
     await page.waitForFunction(() => !document.querySelector('.sheet')); await settle();
@@ -259,6 +274,20 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     assert.ok(had === 'TRUE' || had === '' || had === 'FALSE');
     await page.locator('.jump').click();
     assert.equal(await page.locator('h1').textContent(), 'Today');
+  });
+
+  step('units follow the dose at each peptide\'s own ratio', async () => {
+    for (const name of ['DSIP', 'NAD+', 'Tesamorelin']) {
+      await card(name).click();
+      await page.waitForSelector('.sheet');
+      const read = async (k) => parseFloat(await page.locator(`[data-act="pad"][data-k="${k}"] span`).textContent());
+      const ratio = (await read('units')) / (await read('dose'));
+      assert.ok(ratio > 0, name + ' has a ratio');
+      await page.locator('[data-act="step"][data-k="dose"][data-d="1"]').click();
+      assert.ok(Math.abs((await read('units')) - (await read('dose')) * ratio) < 0.051, `${name}: ${await read('units')} units for ${await read('dose')} at ${ratio}/1`);
+      await page.locator('button[data-act="close"]').click();
+      await page.waitForFunction(() => !document.querySelector('.sheet'));
+    }
   });
 
   step('settings hand over the key and URL for the scale shortcut', async () => {

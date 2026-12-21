@@ -157,6 +157,33 @@
     if (rows.length) return rows[rows.length - 1];
     return tab.last && tab.last.d < date ? tab.last : null;
   }
+  // How many syringe units go with 1 of dose, taken from the last logged dose of
+  // this peptide. With no history: 10 units per mg, which is 10 mg per 1 mL.
+  const DEFAULT_RATIO = 10;
+  function habitRatio(tab, date, peptide) {
+    const rows = tabRows(tab).filter((r) => r.v.taken && r.d < date).reverse();
+    if (tab.last && tab.last.d < date) rows.push(tab.last);
+    const name = String(peptide || '').trim().toLowerCase();
+    for (const r of rows) {
+      if (name && r.v.peptide && String(r.v.peptide).trim().toLowerCase() !== name) continue;
+      const d = num(r.v.dose), u = num(r.v.units);
+      if (d > 0 && u > 0) return { ratio: u / d, known: true };
+    }
+    return { ratio: DEFAULT_RATIO, known: false };
+  }
+  // Units for the dose in the form. Same vial mix as the last dose: keep the ratio
+  // that was logged then. A different mix: the vial maths. Water unknown: the
+  // peptide's usual ratio.
+  function autoUnits(tab, date, f) {
+    const d = num(f.dose);
+    if (!(d > 0)) return '';
+    const round = (n) => fmtNum(Math.round(n * 10) / 10, 1);
+    const last = lastTaken(tab, date), lv = last ? last.v : {};
+    const sameName = !f.peptide || !lv.peptide || String(f.peptide).trim().toLowerCase() === String(lv.peptide).trim().toLowerCase();
+    const sameMix = sameName && num(f.vialSize) === num(lv.vialSize) && num(f.bacWater) === num(lv.bacWater);
+    if (sameMix && num(lv.dose) > 0 && num(lv.units) > 0) return round(d * num(lv.units) / num(lv.dose));
+    return calcUnits(f) || round(d * habitRatio(tab, date, f.peptide).ratio);
+  }
   const dailyTab = (key) => tabs().find((t) => has(t, key));
   function weightSeries() {
     const tab = dailyTab('weight');
@@ -202,10 +229,16 @@
         vialIssue = true;
       }
     }
+    if (!f.bacWater && has(tab, 'bacWater') && num(f.vialSize) > 0 && /^mg$/i.test(unitOf(f.dose, 'mg'))) {
+      // Same strength as this peptide's last doses, so a 10 mg vial at 10 units per mg gets 1 mL.
+      const habit = habitRatio(tab, date, f.peptide);
+      f.bacWater = withUnit(Math.round(num(f.vialSize) * habit.ratio) / 100, 'mL');
+      reasons.push(`Assumed ${f.bacWater} of water (${fmtNum(habit.ratio, 2)} units per mg${habit.known ? ', like your last doses' : ''}). Change it if this vial is different.`);
+    }
     f.site = row.site ? normSite(row.site) : flipSite(lv.site);
     const sameMix = same(f.dose, normDose(lv.dose || '')) && same(f.vialSize, normAmount(lv.vialSize, 'mg')) &&
       same(f.bacWater, normAmount(lv.bacWater, 'mL'));
-    f.units = row.units || (sameMix && lv.units ? lv.units : calcUnits(f));
+    f.units = row.units || (sameMix && lv.units ? lv.units : autoUnits(tab, date, f));
     if (has(tab, 'pair')) {
       if (row.pair) f.pair = row.pair;
       else {
@@ -959,7 +992,7 @@
       const s = state.sheet, k = el.dataset.k;
       s.f[k] = el.dataset.v;
       if (k === 'units') s.unitsManual = true;
-      else if (k === 'dose') recalcUnits(s);
+      else if (k === 'dose') { s.unitsManual = false; recalcUnits(s); }
       renderSheet();
     },
     step(el) {
@@ -968,6 +1001,7 @@
         const n = num(s.f.dose);
         const base = isNaN(n) ? 0 : n, st = doseStep(dir < 0 ? base - 1e-9 : base);
         s.f.dose = withUnit(Math.max(0, Math.round((base + dir * st) / st) * st), unitOf(s.f.dose, 'mg'));
+        s.unitsManual = false;
         recalcUnits(s);
       } else if (k === 'units') {
         const n = num(s.f.units);
@@ -991,7 +1025,7 @@
       openPad(Object.assign(cfg, { placeholder: isNaN(num(s.f[k])) ? '0' : fmtNum(num(s.f[k])),
         done(n) {
           s.f[k] = cfg.put(n);
-          if (k === 'units') s.unitsManual = true; else if (k !== 'pair') { if (k !== 'dose') s.unitsManual = false; recalcUnits(s); }
+          if (k === 'units') s.unitsManual = true; else if (k !== 'pair') { s.unitsManual = false; recalcUnits(s); }
           renderSheet();
           return true;
         } }));
@@ -1073,7 +1107,7 @@
 
   function recalcUnits(s) {
     if (s.unitsManual) return;
-    const c = calcUnits(s.f);
+    const c = autoUnits(tabBy(s.tab), s.date, s.f);
     if (c) s.f.units = c;
   }
   function finishDose(taken) {
