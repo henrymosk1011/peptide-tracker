@@ -309,6 +309,41 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await page.locator('button[data-act="close"]').click();
   });
 
+  step('a peptide\'s dot colour can be changed, from the swatches or a custom colour, and it sticks', async () => {
+    const dot = () => page.evaluate(() => getComputedStyle(document.querySelector('.dose[data-tab="GLP"] .d-name i')).backgroundColor);
+    const before = await dot();
+    await page.locator('[data-act="settings"]').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('[data-act="color-open"][data-tab="GLP"]').click();
+    await page.locator('.sw[aria-label="Red"]').click();
+    assert.equal(await dot(), 'rgb(239, 68, 68)');
+    assert.notEqual(before, 'rgb(239, 68, 68)');
+    assert.equal(await page.locator('.sw.on').getAttribute('aria-label'), 'Red');
+    // the other peptides keep their own colours
+    const others = await page.evaluate(() => [...document.querySelectorAll('.dose:not([data-tab="GLP"]) .d-name i')].map((i) => getComputedStyle(i).backgroundColor));
+    assert.ok(others.length > 0 && !others.includes('rgb(239, 68, 68)'));
+    await page.locator('.c-custom').scrollIntoViewIfNeeded();
+    await shot('13-colors');
+    // custom colour: the settings panel must survive while the native picker is open
+    await page.evaluate(() => { document.querySelector('.sheet').dataset.mark = 'same'; });
+    await page.locator('input[type="color"]').fill('#12a4f6');
+    assert.equal(await dot(), 'rgb(18, 164, 246)');
+    assert.equal(await page.locator('.c-custom em').textContent(), '#12A4F6');
+    assert.equal(await page.locator('.sheet').getAttribute('data-mark'), 'same');
+    assert.equal(await page.locator('.sw.on').count(), 0);
+    // a light colour gets dark ink for the tick, a near-black one gets an outline
+    await page.locator('.sw[aria-label="Yellow"]').click();
+    assert.match(await page.locator('.dose[data-tab="GLP"]').getAttribute('style'), /--oc:#111114/);
+    await page.locator('input[type="color"]').fill('#050505');
+    assert.match(await page.locator('.dose[data-tab="GLP"]').getAttribute('style'), /--ring:/);
+    await page.locator('.sw[aria-label="Red"]').click();
+    await page.locator('button[data-act="close"]').click();
+    await page.reload();
+    await page.waitForSelector('.dose');
+    assert.equal(await dot(), 'rgb(239, 68, 68)');
+    await shot('14-colors-today');
+  });
+
   step('a wrong key is refused and says so', async () => {
     const bad = `http://localhost:4191/#c=${Buffer.from(JSON.stringify({ u: '/api', k: 'wrong' })).toString('base64url')}`;
     if (ctx) await ctx.close();

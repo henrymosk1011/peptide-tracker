@@ -9,6 +9,9 @@
 (() => {
   const LS = { conn: 'pt.conn', cache: 'pt.cache', outbox: 'pt.outbox', prefs: 'pt.prefs' };
   const PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  // What the colour picker offers: the automatic colours plus a few more. Anything else comes from "Custom".
+  const SWATCHES = [['#ef4444', 'Red'], ['#e76624', 'Orange'], ['#d28e05', 'Amber'], ['#facc15', 'Yellow'], ['#0aac23', 'Green'], ['#00a888', 'Teal'],
+    ['#22d3ee', 'Cyan'], ['#338ced', 'Blue'], ['#9887ef', 'Purple'], ['#e24d8b', 'Pink'], ['#eb6263', 'Coral'], ['#e5e7eb', 'White']];
   const DOSE_KEYS = ['time', 'peptide', 'vial', 'dose', 'units', 'vialSize', 'bacWater', 'syringe', 'site', 'pair'];
   const CORE = new Set(['date', 'day', 'taken', 'weight', 'poops', 'gym', 'sideEffects', 'notes', ...DOSE_KEYS]);
   const BASE_SITES = ['Left Stomach', 'Right Stomach', 'Left Glute', 'Right Glute', 'Left Thigh', 'Right Thigh'];
@@ -111,9 +114,9 @@
       for (const c of tab.cols) tab.labels[c.key] = c.label;
       tab.extras = tab.cols.filter((c) => !CORE.has(c.key));
       if (state.prefs.colors[tab.name] == null) {
-        const used = new Set(Object.values(state.prefs.colors));
+        const used = new Set(Object.values(state.prefs.colors).map(hexOf));
         let i = 0;
-        while (used.has(i) && i < PALETTE.length - 1) i++;
+        while (used.has(PALETTE[i]) && i < PALETTE.length - 1) i++;
         state.prefs.colors[tab.name] = i;
         save(LS.prefs, state.prefs);
       }
@@ -122,7 +125,19 @@
   }
   const tabs = () => (state.data ? state.data.tabs : []);
   const tabBy = (name) => tabs().find((t) => t.name === name);
-  const colorOf = (tab) => PALETTE[state.prefs.colors[tab.name] % PALETTE.length];
+  // A colour is either a slot in PALETTE (given automatically) or a hex the user picked.
+  const isHex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+  const hexOf = (c) => (isHex(c) ? c.toLowerCase() : PALETTE[(Math.abs(parseInt(c, 10)) || 0) % PALETTE.length]);
+  const colorOf = (tab) => hexOf(state.prefs.colors[tab.name]);
+  const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  // Inline style for anything tinted with a peptide's colour: the colour, the ink that
+  // reads on top of it, and an outline for colours too dark to see on the dark cards.
+  const tint = (hex) => {
+    const l = luminance(hex);
+    return `--c:${hex};--oc:${l > 0.45 ? '#111114' : '#fff'}${l < 0.03 ? ';--ring:rgba(255,255,255,0.4)' : ''}`;
+  };
   const has = (tab, key) => tab.keys.has(key);
 
   function overlay(base, values) {
@@ -519,7 +534,7 @@
       if (vial) meta.push(`Vial ${vial}${left && same(left.vial, vial) && left.left >= 0 ? ` · ${fmtNum(left.left)} ${left.unit} left` : ''}`);
     }
     if (v.pair && has(tab, 'pair')) meta.push(`Pair ${v.pair}`);
-    return `<div class="dose ${cls}" style="--c:${color}" data-act="open" data-tab="${esc(tab.name)}" role="button" tabindex="0">
+    return `<div class="dose ${cls}" style="${tint(color)}" data-act="open" data-tab="${esc(tab.name)}" role="button" tabindex="0">
       <div class="d-main">
         <div class="d-name"><i></i><b>${esc(title)}</b>${tag}</div>
         <div class="d-line">${esc(line)}</div>
@@ -563,7 +578,7 @@
   function historyHTML() {
     const all = tabs();
     const chips = [`<button class="chip${state.hist === 'all' ? ' on' : ''}" data-act="hist" data-tab="all">All</button>`]
-      .concat(all.map((t) => `<button class="chip${state.hist === t.name ? ' on' : ''}" data-act="hist" data-tab="${esc(t.name)}" style="--c:${colorOf(t)}"><i></i>${esc(titleOf(t))}</button>`));
+      .concat(all.map((t) => `<button class="chip${state.hist === t.name ? ' on' : ''}" data-act="hist" data-tab="${esc(t.name)}" style="${tint(colorOf(t))}"><i></i>${esc(titleOf(t))}</button>`));
     const today = logicalToday();
     const byDate = new Map();
     const dTab = dailyTab('weight') || dailyTab('poops');
@@ -589,7 +604,7 @@
           ${day.daily.sideEffects ? `<span class="muted">${esc(day.daily.sideEffects)}</span>` : ''}
           ${day.daily.notes ? `<span class="note">${esc(day.daily.notes)}</span>` : ''}</button>`;
       }
-      const rows = day.doses.map(({ tab, v, noteOnly }) => `<button class="h-row" style="--c:${colorOf(tab)}" data-act="open" data-tab="${esc(tab.name)}" data-date="${d}">
+      const rows = day.doses.map(({ tab, v, noteOnly }) => `<button class="h-row" style="${tint(colorOf(tab))}" data-act="open" data-tab="${esc(tab.name)}" data-date="${d}">
           <i></i><span class="h-name">${esc(v.peptide || titleOf(tab))}${v.notes && !noteOnly ? '<em>note</em>' : ''}</span>
           <span class="h-what">${noteOnly ? esc(v.notes || v.sideEffects) : esc([v.dose && normDose(v.dose), v.site && normSite(v.site)].filter(Boolean).join(' · '))}</span>
           <span class="h-time">${esc(v.time || '')}</span></button>`).join('');
@@ -693,7 +708,7 @@
       const doses = stats.find((s) => /doses/i.test(s.label));
       const left = vialLeft(t);
       const last = t.last;
-      return `<div class="p-row" style="--c:${colorOf(t)}"><i></i><div><b>${esc(titleOf(t))}</b>
+      return `<div class="p-row" style="${tint(colorOf(t))}"><i></i><div><b>${esc(titleOf(t))}</b>
         <span>${esc([doses && `${doses.value} doses`, left && `vial ${left.vial} · ${fmtNum(Math.max(left.left, 0))} ${left.unit} left`].filter(Boolean).join(' · ') || 'No doses yet')}</span></div>
         <em>${last ? esc(relDay(last.d) === fmtDay(last.d) ? fmtShort(last.d) : relDay(last.d)) : ''}</em></div>`;
     }).join('');
@@ -854,9 +869,9 @@
     const footer = s.taken
       ? `<button class="btn ghost" data-act="untake">Not taken</button><button class="btn primary grow" data-act="save-dose">Save</button>`
       : `<button class="btn ghost" data-act="save-plan">Save, not taken</button><button class="btn primary grow" data-act="save-dose">${I.check}Log dose</button>`;
-    return `<div class="s-head" style="--c:${color}"><div><b><i></i>${esc(title)}</b><span>${esc(relDay(s.date))}${relDay(s.date) !== fmtDay(s.date) ? ' · ' + esc(fmtDay(s.date)) : ''}</span></div>
+    return `<div class="s-head" style="${tint(color)}"><div><b><i></i>${esc(title)}</b><span>${esc(relDay(s.date))}${relDay(s.date) !== fmtDay(s.date) ? ' · ' + esc(fmtDay(s.date)) : ''}</span></div>
         <button class="icon-btn" data-act="close" aria-label="Close">${I.close}</button></div>
-      <div class="s-body">${html}</div><div class="s-foot" style="--c:${color}">${footer}</div>`;
+      <div class="s-body">${html}</div><div class="s-foot" style="${tint(color)}">${footer}</div>`;
   }
 
   function notesFieldsHTML(tab, f) {
@@ -892,6 +907,20 @@
       <div class="s-foot"><button class="btn primary grow" data-act="save-notes">Save</button></div>`;
   }
 
+  function colorsHTML() {
+    const open = state.sheet.colorTab;
+    return tabs().map((t) => {
+      const cur = colorOf(t), name = esc(t.name);
+      const row = `<button class="row-btn c-row${open === t.name ? ' on' : ''}" style="${tint(cur)}" data-act="color-open" data-tab="${name}" aria-expanded="${open === t.name}"><span><i></i>${esc(titleOf(t))}</span><em>${open === t.name ? 'Done' : 'Change'}</em></button>`;
+      if (open !== t.name) return row;
+      const preset = SWATCHES.some(([hex]) => hex === cur);
+      const sw = SWATCHES.map(([hex, label]) => `<button class="sw${hex === cur ? ' on' : ''}" style="${tint(hex)}" data-act="color-set" data-tab="${name}" data-hex="${hex}" aria-label="${label}" aria-pressed="${hex === cur}"></button>`).join('');
+      return `${row}<div class="swatches">${sw}</div>
+        <label class="row-btn c-custom${preset ? '' : ' on'}" style="${tint(cur)}"><span><i></i>Custom color</span><em>${preset ? 'Pick' : esc(cur.toUpperCase())}</em>
+          <input type="color" data-color-tab="${name}" value="${cur}" aria-label="Custom color for ${esc(titleOf(t))}"></label>`;
+    }).join('');
+  }
+
   function settingsHTML() {
     const p = state.prefs;
     const hours = [0, 3, 4, 5, 6].map((h) => `<button class="${p.rollover === h ? 'on' : ''}" data-act="rollover" data-h="${h}">${h === 0 ? 'Midnight' : h + ' AM'}</button>`).join('');
@@ -902,6 +931,7 @@
         ${field('A new day starts at', `<div class="seg">${hours}</div><p class="fine">A dose logged before this hour goes on the night before, the way your sheet already does it.</p>`)}
         ${field('One-tap logging', `<div class="seg"><button class="${p.oneTap ? 'on' : ''}" data-act="onetap" data-v="1">On</button><button class="${!p.oneTap ? 'on' : ''}" data-act="onetap" data-v="0">Off</button></div>
           <p class="fine">On: the round button logs the dose shown on the card right away. Off: it opens the details first.</p>`)}
+        ${tabs().length ? field('Dot colors', `<div class="stack">${colorsHTML()}</div><p class="fine">Saved on this phone only. Your sheet is not changed.</p>`) : ''}
         ${field('Sheet', `<p class="fine">Last synced ${esc(when)}.${state.outbox.length ? ` ${state.outbox.length} change${state.outbox.length === 1 ? '' : 's'} waiting to send.` : ''}</p>
           <div class="stack"><button class="row-btn" data-act="sync"><span>Sync now</span></button>
           ${state.data && state.data.url ? `<a class="row-btn" href="${esc(state.data.url)}" target="_blank" rel="noopener"><span>Open the Google Sheet</span>${I.back}</a>` : ''}
@@ -1077,6 +1107,8 @@
 
     rollover(el) { state.prefs.rollover = +el.dataset.h; save(LS.prefs, state.prefs); state.date = logicalToday(); renderSheet(); render(); },
     onetap(el) { state.prefs.oneTap = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
+    'color-open'(el) { state.sheet.colorTab = state.sheet.colorTab === el.dataset.tab ? null : el.dataset.tab; renderSheet(); },
+    'color-set'(el) { setColor(el.dataset.tab, el.dataset.hex); renderSheet(); },
     async copy(el) {
       const text = state.conn[el.dataset.what], label = $('span', el);
       try { await navigator.clipboard.writeText(text); label.textContent = 'Copied'; }
@@ -1111,6 +1143,12 @@
   }
   const errorTextFor = (m) => (m === 'unauthorized' ? 'The sheet did not accept that key. Make a fresh link from the sheet menu.' : m);
 
+  function setColor(tabName, hex) {
+    if (!isHex(hex) || !tabBy(tabName)) return;
+    state.prefs.colors[tabName] = hex.toLowerCase();
+    save(LS.prefs, state.prefs);
+    render();
+  }
   function recalcUnits(s) {
     if (s.unitsManual) return;
     const c = autoUnits(tabBy(s.tab), s.date, s.f);
@@ -1142,6 +1180,18 @@
     const k = ev.target.dataset && ev.target.dataset.f;
     if (!k || !state.sheet || !state.sheet.f) return;
     state.sheet.f[k] = k === 'time' ? from24(ev.target.value) : ev.target.value;
+  });
+  document.addEventListener('input', (ev) => {
+    const name = ev.target.dataset && ev.target.dataset.colorTab;
+    if (!name || !isHex(ev.target.value)) return;
+    setColor(name, ev.target.value);
+    // The picker is still open: repaint around it. Rebuilding the settings panel would close it.
+    const row = ev.target.closest('.c-custom'), hex = ev.target.value.toLowerCase();
+    for (const el of [row, row.parentNode.querySelector('.c-row.on')]) if (el) el.setAttribute('style', tint(hex));
+    $('em', row).textContent = hex.toUpperCase();
+  });
+  document.addEventListener('change', (ev) => {
+    if (ev.target.dataset && ev.target.dataset.colorTab && state.sheet && state.sheet.type === 'settings') renderSheet();
   });
   document.addEventListener('touchstart', () => {}, { passive: true }); // lets :active styles fire on iOS
   document.addEventListener('visibilitychange', () => {

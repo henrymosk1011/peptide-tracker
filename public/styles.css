@@ -120,7 +120,7 @@ h2 { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: 
 .d-check svg { width: 26px; height: 26px; }
 .d-check:active { transform: scale(0.9); }
 .dose.due .d-check { border-color: var(--c); }
-.dose.taken .d-check { background: var(--c); border-color: var(--c); color: #fff; }
+.dose.taken .d-check { background: var(--c); border-color: var(--c); color: var(--oc, #fff); box-shadow: 0 0 0 1px var(--ring, transparent); }
 .dose.taken .d-check svg { width: 32px; height: 32px; }
 .dose.taken .d-line { color: var(--muted); }
 .doses.dim .dose { min-height: 76px; }
@@ -281,3 +281,17 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
 .fine + .stack { margin-top: 10px; }
+
+/* peptide colours */
+.d-name i, .chip i, .h-row i, .p-row i, .s-head b i, .row-btn i { box-shadow: 0 0 0 1px var(--ring, transparent); }
+.row-btn span { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.row-btn i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); flex: none; }
+.row-btn em { font-style: normal; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.c-row.on { background: var(--card-3); }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; padding: 6px 4px; }
+.sw { aspect-ratio: 1; max-width: 52px; width: 100%; justify-self: center; border-radius: 50%; background: var(--c); display: grid; place-items: center; box-shadow: 0 0 0 1px var(--ring, transparent); }
+.sw.on { box-shadow: 0 0 0 3px var(--card), 0 0 0 5.5px var(--text); }
+.sw:active { transform: scale(0.92); }
+.c-custom { position: relative; cursor: pointer; }
+.c-custom.on { box-shadow: inset 0 0 0 2px var(--text); }
+.c-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; padding: 0; cursor: pointer; }
