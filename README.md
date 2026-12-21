@@ -13,7 +13,7 @@ No health data and no sheet ID live in this repository.
 1. Open the Google Sheet.
 2. Click **Extensions > Apps Script**.
 3. Delete whatever is in the editor and paste in all of `apps-script/Code.gs`.
-4. Near the top, set `PT_APP_URL` to the address the app is hosted at. Save.
+4. Click **Save**. (`PT_APP_URL` near the top is the address the app is hosted at. Change it only if the app moves.)
 5. Click **Deploy > New deployment**. Pick type **Web app**.
 6. Set **Execute as: Me** and **Who has access: Anyone**. Click **Deploy** and approve the Google permission prompt.
 7. Copy the **Web app URL** (it ends in `/exec`).
@@ -51,6 +51,10 @@ Renpho has no public API, so the weight goes Renpho > Apple Health > iOS Shortcu
 5. Weigh yourself, open and close Renpho once, and check the Weight cell for today.
 
 The weight is only filled in when today's Weight cell is empty, so a number typed by hand is never replaced. Add a field `mode` = `overwrite` to change that. Use `kg` instead of `lbs` if the scale is set to kilograms.
+
+## Hosting
+
+The app is the `public/` folder served as static files. `vercel.json` adds the security headers. It runs at `https://peptide-tracker-dun.vercel.app/`. Vercel is not linked to this repository, so a push does not update the site by itself: redeploy from Vercel, or install Vercel's GitHub integration to make pushes deploy.
 
 ## Run it locally
 

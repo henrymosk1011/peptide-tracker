@@ -12,7 +12,7 @@
  */
 
 /** Where the phone app is hosted. Used to build the connect link and QR code. */
-var PT_APP_URL = 'https://peptide-tracker.vercel.app/';
+var PT_APP_URL = 'https://peptide-tracker-dun.vercel.app/';
 
 var PT_KEY_PROP = 'PT_APP_KEY';
 var PT_URL_PROP = 'PT_WEBAPP_URL';
