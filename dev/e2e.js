@@ -323,6 +323,17 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
 
   step('history: fixing an old dose changes that day’s row only', async () => {
     await page.locator('.tabbar [data-view="history"]').click();
+    // the filter row stays where it was scrolled to when a peptide is picked
+    const rowX = () => page.evaluate(() => Math.round(document.querySelector('.chips.scroll').scrollLeft));
+    await page.evaluate(() => { const el = document.querySelector('.chips.scroll'); el.scrollLeft = el.scrollWidth; });
+    const far = await rowX();
+    assert.ok(far > 40, 'the filter row scrolls sideways: ' + far);
+    await page.evaluate(() => [...document.querySelectorAll('.chips.scroll .chip')].pop().click());
+    assert.equal(await page.locator('.chips.scroll .chip.on').textContent(), 'AHK-Cu');
+    assert.equal(await rowX(), far);
+    await page.evaluate(() => document.querySelector('.chips.scroll .chip.on').click());
+    assert.equal(await rowX(), far);
+    await shot('07a-history-scrolled');
     await page.locator('.chips .chip', { hasText: 'GHK-Cu' }).click();
     await shot('07-history');
     const row = page.locator('.h-row').nth(1);

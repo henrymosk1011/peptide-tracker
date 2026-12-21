@@ -432,9 +432,14 @@
     }
     if (!state.date) state.date = logicalToday();
     const scroll = window.scrollY;
+    // The page is rebuilt on every change, so a row scrolled sideways (the peptide
+    // filter in History) has to be put back where the thumb left it.
+    const side = $('.view-' + state.view + ' .chips.scroll', app);
+    const sideX = side ? side.scrollLeft : 0;
     const body = state.view === 'history' ? historyHTML() : state.view === 'trends' ? trendsHTML() : todayHTML();
     app.innerHTML = `<main class="view view-${state.view}">${body}</main>${navHTML()}`;
     if (state.view === 'trends') wireChart();
+    if (sideX && $('.chips.scroll', app)) $('.chips.scroll', app).scrollLeft = sideX;
     window.scrollTo(0, scroll);
   }
   const errorText = () => (state.netMsg === 'unauthorized'
