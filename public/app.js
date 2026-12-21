@@ -1035,7 +1035,12 @@
     async connect() {
       const errEl = $('#conn-err');
       const conn = parseConn($('#conn-code').value);
-      if (!conn) { errEl.textContent = 'That does not look like a connect link. Copy it again from the sheet.'; return; }
+      if (!conn) {
+        errEl.textContent = /^https:\/\/script\.google\.com\//.test($('#conn-code').value.trim())
+          ? 'That is the web app URL, not the connect link. In the sheet\'s "Connect my phone" window, copy the link under the QR code and paste that here.'
+          : 'That does not look like a connect link. Copy it again from the sheet.';
+        return;
+      }
       errEl.textContent = 'Connecting…';
       try { await connect(conn, false); } catch (err) {
         if ($('#conn-err')) $('#conn-err').textContent = err.api ? errorTextFor(err.message) : 'Could not reach the sheet. Check the link and your connection.';
