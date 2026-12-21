@@ -76,6 +76,7 @@ h1, h2, h3, p { margin: 0; }
 .sday.on .wd { color: rgba(10, 10, 12, 0.55); }
 .sday.on .dn { color: var(--bg); }
 .sday.on .dots i { box-shadow: 0 0 0 1px var(--text); }
+.sday:disabled, .strip .chev:disabled { opacity: 0.28; }
 .sday:active { background: var(--card-2); }
 .sday.on:active { background: #d9d9de; }
 

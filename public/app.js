@@ -462,43 +462,40 @@
   }
 
   /* ----------------------------------------------------------- today */
-  // The last day shown in the week strip. A swipe pins the window; it stays pinned
-  // while the chosen day is inside it, otherwise the strip follows the chosen day.
-  function stripEnd() {
-    const today = logicalToday(), sel = state.date, e = state.stripEnd;
-    if (e && sel <= e && dayDiff(sel, e) <= 6) return e;
-    state.stripEnd = null;
-    return sel > today ? sel : dayDiff(sel, today) <= 6 ? today : shift(sel, 3);
+  // The week strip is always a calendar week, Sunday to Saturday, holding the chosen day.
+  const weekStart = (d) => shift(d, -parseISO(d).getDay());
+  // Days the app has loaded from the sheet; the strip greys out anything outside.
+  const inRange = (d) => { const today = logicalToday(); return d >= shift(today, -PAST_DAYS) && d <= shift(today, FUTURE_DAYS); };
+  // Choose a day. When that lands in another week the row slides in from that side.
+  function setDate(d) {
+    const from = weekStart(state.date), to = weekStart(d);
+    state.date = d;
+    state.stripAnim = to > from ? 1 : to < from ? -1 : 0;
+    render();
+    state.stripAnim = 0;
   }
   // dir -1 is the week before, 1 the week after. The chosen day moves with it, so it
   // keeps its place in the row. Stops at the edge of what was loaded from the sheet.
-  const canWeek = (dir) => {
-    const to = shift(state.date, 7 * dir), today = logicalToday();
-    return to >= shift(today, -PAST_DAYS) && to <= shift(today, FUTURE_DAYS);
-  };
+  const canWeek = (dir) => inRange(shift(state.date, 7 * dir));
   function goWeek(dir) {
     if (!canWeek(dir)) return false;
-    state.stripEnd = shift(stripEnd(), 7 * dir);
-    state.date = shift(state.date, 7 * dir);
-    state.stripAnim = dir;
-    render();
-    state.stripAnim = 0;
+    setDate(shift(state.date, 7 * dir));
     return true;
   }
   function stripHTML() {
     const today = logicalToday(), sel = state.date;
-    const end = stripEnd();
+    const start = weekStart(sel);
     let out = '';
-    for (let i = 6; i >= 0; i--) {
-      const d = shift(end, -i), dt = parseISO(d);
+    for (let i = 0; i < 7; i++) {
+      const d = shift(start, i), dt = parseISO(d);
       const dots = tabs().filter((t) => rowV(t, d).taken).slice(0, 6)
         .map((t) => `<i style="background:${colorOf(t)}"></i>`).join('');
-      out += `<button class="sday${d === sel ? ' on' : ''}${d === today ? ' now' : ''}" data-act="date" data-date="${d}" aria-label="${esc(fmtDay(d))}">
+      out += `<button class="sday${d === sel ? ' on' : ''}${d === today ? ' now' : ''}" data-act="date" data-date="${d}"${inRange(d) ? '' : ' disabled'} aria-label="${esc(fmtDay(d))}">
         <span class="wd">${WD[dt.getDay()][0]}</span><span class="dn">${dt.getDate()}</span><span class="dots">${dots}</span></button>`;
     }
-    return `<div class="strip"><button class="chev" data-act="date" data-date="${shift(sel, -1)}" aria-label="Previous day">${I.left}</button>
+    return `<div class="strip"><button class="chev" data-act="date" data-date="${shift(sel, -1)}"${inRange(shift(sel, -1)) ? '' : ' disabled'} aria-label="Previous day">${I.left}</button>
       <div class="days${state.stripAnim ? (state.stripAnim > 0 ? ' in-next' : ' in-prev') : ''}">${out}</div>
-      <button class="chev" data-act="date" data-date="${shift(sel, 1)}" aria-label="Next day">${I.right}</button></div>`;
+      <button class="chev" data-act="date" data-date="${shift(sel, 1)}"${inRange(shift(sel, 1)) ? '' : ' disabled'} aria-label="Next day">${I.right}</button></div>`;
   }
 
   function dailyHTML() {
@@ -1026,7 +1023,7 @@
 
   const actions = {
     view(el) { state.view = el.dataset.view; state.histLimit = 40; window.scrollTo(0, 0); render(); },
-    date(el) { state.date = el.dataset.date; render(); },
+    date(el) { setDate(el.dataset.date); },
     'date-go'(el) { state.date = el.dataset.date; state.view = 'today'; window.scrollTo(0, 0); render(); },
     sync() { sync(); },
     hist(el) { state.hist = el.dataset.tab; state.histLimit = 40; render(); },
