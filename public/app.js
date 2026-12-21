@@ -225,15 +225,22 @@
 
   /* ------------------------------------------------------- networking */
   async function api(body) {
-    const res = await fetch(state.conn.u, {
-      method: 'POST',
-      // text/plain keeps this a "simple" request, which Apps Script web apps need.
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(Object.assign({ key: state.conn.k }, body)),
-      redirect: 'follow',
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const json = await res.json();
+    const fail = (kind, detail) => Object.assign(new Error(kind + (detail ? ': ' + detail : '')), { kind, detail });
+    let res;
+    try {
+      res = await fetch(state.conn.u, {
+        method: 'POST',
+        // text/plain keeps this a "simple" request, which Apps Script web apps need.
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(Object.assign({ key: state.conn.k }, body)),
+        redirect: 'follow',
+      });
+    } catch (e) { throw fail('network', String((e && e.message) || e)); }
+    if (!res.ok) throw fail('http', String(res.status));
+    const text = await res.text();
+    let json;
+    // An Apps Script error or sign-in page comes back as HTML with status 200.
+    try { json = JSON.parse(text); } catch (e) { throw fail('page', text.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)); }
     if (!json.ok) { const err = new Error(json.error || 'Request failed'); err.api = true; throw err; }
     return json;
   }
@@ -1043,10 +1050,16 @@
       }
       errEl.textContent = 'Connecting…';
       try { await connect(conn, false); } catch (err) {
-        if ($('#conn-err')) $('#conn-err').textContent = err.api ? errorTextFor(err.message) : 'Could not reach the sheet. Check the link and your connection.';
+        if ($('#conn-err')) $('#conn-err').textContent = err.api ? errorTextFor(err.message) : connectFailText(err);
       }
     },
   };
+  function connectFailText(err) {
+    if (navigator.onLine === false) return 'This phone is offline. Connect to the internet and try again.';
+    if (err.kind === 'page') return 'The web app sent back a page instead of data: “' + err.detail + '”. In Apps Script, deploy a new version and try again.';
+    if (err.kind === 'http') return 'The web app answered with error ' + err.detail + '. In Apps Script, deploy a new version and try again.';
+    return 'The phone could not get an answer from the web app. Usual cause: in Apps Script > Deploy > Manage deployments, “Who has access” is not set to “Anyone”. (' + (err.detail || err.message) + ')';
+  }
   const errorTextFor = (m) => (m === 'unauthorized' ? 'The sheet did not accept that key. Make a fresh link from the sheet menu.' : m);
 
   function recalcUnits(s) {
@@ -1104,7 +1117,7 @@
     if (fromHash && standalone) history.replaceState(null, '', location.pathname);
     render();
     if (fromHash && (!state.conn || state.conn.u !== fromHash.u || state.conn.k !== fromHash.k)) {
-      try { await connect(fromHash, true); } catch (err) { if (!state.conn) { render(); const e = $('#conn-err'); if (e) e.textContent = 'That connect link did not work. Make a fresh one from the sheet menu.'; } }
+      try { await connect(fromHash, true); } catch (err) { if (!state.conn) { render(); const e = $('#conn-err'); if (e) e.textContent = err.api ? 'That connect link did not work. Make a fresh one from the sheet menu.' : connectFailText(err); } }
     } else if (state.conn) sync(!!state.data);
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('sw.js').catch(() => {});
