@@ -1,0 +1,306 @@
+'use strict';
+/**
+ * Drives the app in a phone-sized browser against the made-up sheet and checks
+ * that what is tapped lands in the right cells, and the other way round.
+ * `node dev/e2e.js`   (SHOTS=/some/dir also saves screenshots there)
+ */
+const assert = require('node:assert/strict');
+const path = require('path');
+const { chromium, devices } = require('playwright');
+const { start } = require('./server');
+
+const NOON = new Date(2030, 5, 13, 12, 30); // a Thursday
+const SHOTS = process.env.SHOTS;
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offset); return iso(d); };
+
+(async () => {
+  const srv = await start(4191, () => new Date(Date.UTC(NOON.getFullYear(), NOON.getMonth(), NOON.getDate())));
+  const browser = await chromium.launch();
+  const problems = [];
+  let ctx, page;
+
+  const cell = (tabName, date, label) => {
+    const sh = srv.spreadsheet.getSheetByName(tabName);
+    const head = sh.getRange(8, 1, 1, sh.getLastColumn()).getDisplayValues()[0];
+    const dates = sh.getRange(9, 2, sh.getLastRow() - 8, 1).getDisplayValues().map((r) => r[0]);
+    const r = dates.indexOf(date);
+    assert.ok(r >= 0, `${tabName} has no row for ${date}`);
+    return sh.getRange(9 + r, head.indexOf(label) + 1);
+  };
+  const shown = (tabName, date, label) => cell(tabName, date, label).getDisplayValue();
+  const card = (name) => page.locator('.dose', { has: page.locator('.d-name b', { hasText: new RegExp(`^${name.replace('+', '\\+')}$`) }) });
+  const settle = async () => { await page.waitForFunction(() => /Synced/.test(document.querySelector('.net').textContent)); };
+  const shot = async (name) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: path.join(SHOTS, name + '.png') }); } };
+  const writes = () => srv.control.calls.filter((c) => c.action === 'batch');
+
+  async function open(at = NOON, link = srv.link) {
+    if (ctx) await ctx.close();
+    ctx = await browser.newContext({ ...devices['iPhone 14'] });
+    page = await ctx.newPage();
+    page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
+    page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text())) problems.push('console: ' + m.text()); });
+    await page.clock.install({ time: at });
+    await page.goto(link);
+    await page.waitForSelector('.dose');
+    await settle();
+  }
+
+  const steps = [];
+  const step = (name, fn) => steps.push([name, fn]);
+
+  step('connects from the link and shows every tracker tab', async () => {
+    srv.reset(); await open();
+    assert.equal(await page.locator('.dose').count(), 6);
+    assert.equal(await page.locator('h1').textContent(), 'Today');
+    assert.match(await page.locator('.top p').textContent(), /^Thu, Jun 13$/);
+    await shot('01-today');
+  });
+
+  step('one tap logs a due dose with the right values; undo puts the row back', async () => {
+    const before = ['Time', 'Dosage', 'Units', 'Taken?', 'Injection Site', 'Vial #'].map((l) => shown('Tesamorelin', day(0), l));
+    assert.equal(before[3], 'FALSE');
+    assert.equal(before[4], 'Left Glute'); // planned in the sheet
+    await card('Tesamorelin').locator('.d-check').click();
+    await page.waitForSelector('.toast');
+    assert.match(await page.locator('.toast span').textContent(), /Tesamorelin logged · 12:30 PM/);
+    await page.waitForFunction(() => document.querySelectorAll('.dose.taken').length === 1);
+    await settle();
+    assert.equal(shown('Tesamorelin', day(0), 'Taken?'), 'TRUE');
+    assert.equal(shown('Tesamorelin', day(0), 'Time'), '12:30 PM');
+    assert.equal(shown('Tesamorelin', day(0), 'Dosage'), '2 mg');
+    assert.equal(shown('Tesamorelin', day(0), 'Units'), '20');
+    assert.equal(shown('Tesamorelin', day(0), 'Injection Site'), 'Left Glute');
+    assert.equal(shown('Tesamorelin', day(0), 'Syringe'), '0.3 mL');
+    await shot('02-logged');
+    await page.locator('.toast button').click();
+    await page.waitForFunction(() => document.querySelectorAll('.dose.taken').length === 0);
+    await settle();
+    assert.deepEqual(['Time', 'Dosage', 'Units', 'Taken?', 'Injection Site', 'Vial #'].map((l) => shown('Tesamorelin', day(0), l)), before);
+  });
+
+  step('a sheet typo in the planned site is written back corrected', async () => {
+    cell('Tesamorelin', day(0), 'Injection Site').setValue('Rigtht Glute');
+    await page.locator('.net').click(); await settle();
+    assert.match(await card('Tesamorelin').locator('.d-line').textContent(), /Right Glute/);
+    await card('Tesamorelin').locator('.d-check').click();
+    await page.waitForSelector('.dose.taken'); await settle();
+    assert.equal(shown('Tesamorelin', day(0), 'Injection Site'), 'Right Glute');
+  });
+
+  step('a formula-driven Units cell keeps its formula when the app agrees with it', async () => {
+    await card('AHK-Cu').locator('.d-check').click();
+    await page.waitForFunction(() => document.querySelectorAll('.dose.taken').length === 2); await settle();
+    assert.equal(shown('AHK-Cu', day(0), 'Units'), '10');
+    assert.ok(cell('AHK-Cu', day(0), 'Units').getFormula(), 'units formula was overwritten');
+    assert.equal(shown('AHK-Cu', day(0), 'Taken?'), 'TRUE');
+  });
+
+  step('a new vial planned in the sheet opens the details instead of logging blind', async () => {
+    assert.ok(await card('Retatrutide').evaluate((el) => el.classList.contains('review')));
+    await card('Retatrutide').locator('.d-check').click();
+    await page.waitForSelector('.sheet');
+    assert.equal(shown('GLP', day(0), 'Taken?'), 'FALSE');
+    assert.match(await page.locator('.sheet .banner.warn').first().textContent(), /new vial/i);
+    await shot('03-editor-new-vial');
+    const vial = await page.locator('input[data-f="vial"]').inputValue();
+    assert.match(vial, /^#\d+$/);
+    await page.locator('[data-act="pad"][data-k="bacWater"]').click();
+    for (const k of ['1', '.', '5']) await page.locator(`.keys [data-k="${k}"]`).click();
+    await shot('04-numpad');
+    await page.locator('[data-act="pad-ok"]').click();
+    // 2.5 mg from 15 mg in 1.5 mL = 10 mg/mL = 0.25 mL = 25 units
+    assert.match(await page.locator('[data-act="pad"][data-k="units"] span').textContent(), /^25 units$/);
+    await page.locator('.site-grid .opt', { hasText: 'Thigh' }).first().click();
+    await page.locator('[data-act="save-dose"]').click();
+    await page.waitForFunction(() => !document.querySelector('.sheet')); await settle();
+    const got = Object.fromEntries(['Dosage', 'Units', 'Vial #', 'Vial Size', 'Bac.water', 'Syringe', 'Taken?', 'Injection Site', 'Time', 'Peptide', 'Pair'].map((l) => [l, shown('GLP', day(0), l)]));
+    assert.deepEqual(got, { 'Dosage': '2.5 mg', 'Units': '25', 'Vial #': vial, 'Vial Size': '15 mg', 'Bac.water': '1.5 mL', 'Syringe': '1 mL',
+      'Taken?': 'TRUE', 'Injection Site': 'Left Thigh', 'Time': '12:30 PM', 'Peptide': 'Retatrutide', 'Pair': got.Pair });
+    assert.match(got.Pair, /^\d+$/);
+    assert.ok(cell('GLP', day(0), 'Syringe').getFormula(), 'syringe formula should be untouched');
+  });
+
+  step('weight, poops, gym and notes go to the daily columns', async () => {
+    const n = writes().length;
+    await page.locator('.tile.weight').click();
+    for (const k of ['1', '8', '3', '.', '2']) await page.locator(`.keys [data-k="${k}"]`).click();
+    await page.locator('[data-act="pad-ok"]').click();
+    await page.locator('[data-act="poop"][data-d="1"]').click();
+    await page.locator('[data-act="poop"][data-d="1"]').click();
+    await page.locator('[data-act="poop"][data-d="1"]').click();
+    await page.locator('[data-act="poop"][data-d="-1"]').click();
+    await page.locator('[data-act="gym"]').click();
+    await page.clock.runFor(1500);
+    await settle();
+    assert.equal(cell('GLP', day(0), 'Weight').getValue(), 183.2);
+    assert.equal(shown('GLP', day(0), 'Weight'), '183.2 lbs');
+    assert.equal(cell('GLP', day(0), 'Poops per day').getValue(), 2);
+    assert.equal(shown('GLP', day(0), 'Gym'), 'Yes');
+    assert.ok(writes().length - n <= 3, `expected the taps to be batched, saw ${writes().length - n} requests`);
+    await page.locator('[data-act="daynotes"]').click();
+    await page.locator('.sheet .chip', { hasText: /^Nausea$/ }).click();
+    await page.locator('.sheet .chip', { hasText: /^Fatigue$/ }).click();
+    await page.locator('textarea[data-f="notes"]').fill('=not a formula, just a note');
+    await shot('05-notes');
+    await page.locator('[data-act="save-notes"]').click();
+    await settle();
+    assert.equal(shown('GLP', day(0), 'Side Effects'), 'Nausea, Fatigue');
+    assert.equal(shown('GLP', day(0), 'Notes'), '=not a formula, just a note');
+    await page.locator('[data-act="gym"]').click();
+    await page.clock.runFor(1000); await settle();
+    assert.equal(shown('GLP', day(0), 'Gym'), '');
+    await shot('06-today-filled');
+  });
+
+  step('an edit made in the sheet shows up in the app', async () => {
+    cell('GLP', day(0), 'Weight').setValue(181.4);
+    cell('NAD+', day(-2), 'Notes').setValue('typed in Sheets');
+    cell('DSIP', day(0), 'Taken?').setValue(true);
+    cell('DSIP', day(0), 'Time').setValue(0.5);
+    await page.locator('.net').click(); await settle();
+    assert.match(await page.locator('.tile.weight .t-value').textContent(), /^181\.4/);
+    assert.ok(await card('DSIP').evaluate((el) => el.classList.contains('taken')));
+    await page.locator('.tabbar [data-view="history"]').click();
+    await page.locator('.chips .chip', { hasText: 'NAD+' }).click();
+    assert.ok(await page.locator('.h-row em', { hasText: 'note' }).count() >= 1);
+    // and a value removed in the sheet disappears
+    cell('GLP', day(0), 'Weight').clearContent();
+    await page.locator('.tabbar [data-view="today"]').click();
+    await page.locator('.net').click(); await settle();
+    assert.match(await page.locator('.tile.weight .t-value').textContent(), /Log/);
+  });
+
+  step('history: fixing an old dose changes that day’s row only', async () => {
+    await page.locator('.tabbar [data-view="history"]').click();
+    await page.locator('.chips .chip', { hasText: 'GHK-Cu' }).click();
+    await shot('07-history');
+    const row = page.locator('.h-row').nth(1);
+    const date = await row.getAttribute('data-date');
+    const oldSite = shown('GHK-Cu', date, 'Injection Site');
+    const neighbour = shown('GHK-Cu', day(0), 'Injection Site');
+    await row.click();
+    await page.waitForSelector('.sheet');
+    assert.match(await page.locator('[data-act="save-dose"]').textContent(), /^Save$/);
+    const target = oldSite === 'Left Stomach' ? 'Right Stomach' : 'Left Stomach';
+    const [side, area] = target.split(' ');
+    await page.locator('.site-grid .opt', { hasText: area }).nth(side === 'Left' ? 0 : 1).click();
+    await page.locator('[data-act="save-dose"]').click();
+    await settle();
+    assert.equal(shown('GHK-Cu', date, 'Injection Site'), target);
+    assert.equal(shown('GHK-Cu', day(0), 'Injection Site'), neighbour);
+    assert.equal(shown('GHK-Cu', date, 'Taken?'), 'TRUE');
+  });
+
+  step('trends: chart draws and scrubbing shows a reading', async () => {
+    await page.locator('.tabbar [data-view="trends"]').click();
+    await page.waitForSelector('#chart svg .line');
+    assert.equal(await page.locator('.stat').count(), 3);
+    const box = await page.locator('#chart svg').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    assert.match(await page.locator('#tip b').textContent(), /^\d+\.\d lbs$/);
+    await shot('08-trends');
+    await page.locator('.chip', { hasText: 'All' }).click();
+    assert.ok(await page.locator('.table tr').count() > 90);
+  });
+
+  step('with no signal a log waits on the phone, survives a restart, then sends', async () => {
+    await page.locator('.tabbar [data-view="today"]').click();
+    srv.control.offline = true;
+    await card('GHK-Cu').locator('.d-check').click();
+    await page.waitForFunction(() => /Offline · 1 waiting/.test(document.querySelector('.net').textContent));
+    assert.ok(await card('GHK-Cu').evaluate((el) => el.classList.contains('taken')));
+    assert.equal(shown('GHK-Cu', day(0), 'Taken?'), 'FALSE');
+    await shot('09-offline');
+    await page.reload();
+    await page.waitForSelector('.dose');
+    assert.ok(await card('GHK-Cu').evaluate((el) => el.classList.contains('taken')), 'queued log lost on reload');
+    srv.control.offline = false;
+    await page.locator('.net').click();
+    await settle();
+    assert.equal(shown('GHK-Cu', day(0), 'Taken?'), 'TRUE');
+    assert.equal(shown('GHK-Cu', day(0), 'Time'), '12:30 PM');
+  });
+
+  step('after midnight a dose goes on the night before, with the real clock time', async () => {
+    srv.reset();
+    const late = new Date(NOON); late.setDate(late.getDate() + 1); late.setHours(1, 15, 0, 0); // Fri 1:15 AM
+    await open(late);
+    assert.match(await page.locator('.top p').textContent(), /^Thu, Jun 13 · late night$/);
+    await card('Tesamorelin').locator('.d-check').click();
+    await page.waitForSelector('.dose.taken'); await settle();
+    assert.equal(shown('Tesamorelin', day(0), 'Time'), '1:15 AM');
+    assert.equal(shown('Tesamorelin', day(0), 'Taken?'), 'TRUE');
+    assert.equal(shown('Tesamorelin', day(1), 'Taken?'), 'FALSE');
+    await shot('10-late-night');
+  });
+
+  step('marking a logged dose not taken unticks it and clears the time', async () => {
+    await card('Tesamorelin').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('[data-act="untake"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.dose.taken').length === 0); await settle();
+    assert.equal(shown('Tesamorelin', day(0), 'Taken?'), 'FALSE');
+    assert.equal(shown('Tesamorelin', day(0), 'Time'), '');
+    assert.equal(shown('Tesamorelin', day(0), 'Dosage'), '2 mg');
+  });
+
+  step('picking another day logs to that day', async () => {
+    await page.locator('.sday').nth(4).click(); // two days back
+    assert.match(await page.locator('h1').textContent(), /Tue, Jun 11/);
+    const had = shown('NAD+', day(-2), 'Taken?');
+    await card('NAD+').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('input[data-f="time"]').fill('09:05');
+    await page.locator('[data-act="save-dose"]').click();
+    await settle();
+    assert.equal(shown('NAD+', day(-2), 'Time'), '9:05 AM');
+    assert.equal(shown('NAD+', day(-2), 'Taken?'), 'TRUE');
+    assert.ok(had === 'TRUE' || had === '' || had === 'FALSE');
+    await page.locator('.jump').click();
+    assert.equal(await page.locator('h1').textContent(), 'Today');
+  });
+
+  step('settings hand over the key and URL for the scale shortcut', async () => {
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.locator('[data-act="settings"]').click();
+    await page.waitForSelector('.sheet');
+    await page.locator('[data-act="copy"][data-what="k"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-act="copy"][data-what="k"] span').textContent === 'Copied');
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'local-dev-key');
+    await page.locator('[data-act="copy"][data-what="k"]').scrollIntoViewIfNeeded();
+    await shot('12-settings');
+    await page.locator('button[data-act="close"]').click();
+  });
+
+  step('a wrong key is refused and says so', async () => {
+    const bad = `http://localhost:4191/#c=${Buffer.from(JSON.stringify({ u: '/api', k: 'wrong' })).toString('base64url')}`;
+    if (ctx) await ctx.close();
+    ctx = await browser.newContext({ ...devices['iPhone 14'] });
+    page = await ctx.newPage();
+    await page.goto(bad);
+    await page.waitForSelector('.setup');
+    await page.waitForFunction(() => /did not work/.test(document.querySelector('#conn-err').textContent));
+    await page.locator('#conn-code').fill('garbage');
+    await page.locator('[data-act="connect"]').click();
+    assert.match(await page.locator('#conn-err').textContent(), /does not look like a connect link/);
+    await page.locator('#conn-code').fill(srv.link);
+    await page.locator('[data-act="connect"]').click();
+    await page.waitForSelector('.dose');
+    await shot('11-setup-done');
+  });
+
+  let failed = 0;
+  for (const [name, fn] of steps) {
+    try { await fn(); console.log('  ok  ' + name); } catch (err) {
+      failed++;
+      console.log('FAIL  ' + name + '\n      ' + String(err.stack || err).split('\n').slice(0, 5).join('\n      '));
+      if (SHOTS && page) await page.screenshot({ path: path.join(SHOTS, 'fail-' + steps.findIndex((s) => s[0] === name) + '.png') }).catch(() => {});
+    }
+  }
+  if (problems.length) { failed++; console.log('Browser errors:\n  ' + [...new Set(problems)].join('\n  ')); }
+  console.log(`\n${steps.length - failed}/${steps.length} passed`);
+  await browser.close();
+  srv.server.close();
+  process.exit(failed ? 1 : 0);
+})();
