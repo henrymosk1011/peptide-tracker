@@ -224,6 +224,16 @@ test('scale weight with no date goes on today in the sheet time zone', () => {
   assert.deepEqual([res.ok, res.wrote, res.date], [true, true, new Date().toISOString().slice(0, 10)]);
 });
 
+test('the editor fallback prints a connect link the app accepts', () => {
+  const be = loadBackend(buildSpreadsheet(new Date()), { props: { PT_APP_KEY: KEY } });
+  assert.equal(be.sandbox.ptPrintLink(), '');
+  be.sandbox.ptSaveUrl('https://script.google.com/macros/s/abc/exec');
+  const link = be.sandbox.ptPrintLink();
+  assert.match(link, /^https:\/\/[^#]+#c=[A-Za-z0-9_-]+$/);
+  const got = JSON.parse(Buffer.from(link.split('#c=')[1], 'base64url').toString('utf8'));
+  assert.deepEqual(got, { u: 'https://script.google.com/macros/s/abc/exec', k: KEY });
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log('  ok  ' + name); } catch (err) { failed++; console.log('FAIL  ' + name + '\n      ' + String(err.stack || err).split('\n').slice(0, 6).join('\n      ')); }

@@ -24,6 +24,8 @@ No health data and no sheet ID live in this repository.
 
 "Anyone" in step 6 means anyone *who has the secret key*. The key is made by the sheet, sits inside the link from step 9, and every request without it is refused. **Peptide App > Make a new app key** replaces it and disconnects every phone.
 
+If **Connect my phone** hangs on "Running script" and no window opens: try the sheet in a private window signed in to one Google account. If that does not help, paste the Web app URL between the quotes of `PT_WEBAPP_URL` near the top of `Code.gs`, save, pick `ptPrintLink` in the editor toolbar, click **Run**, and open the link from the Execution log on the phone.
+
 After changing `Code.gs` later: **Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy**. The URL stays the same.
 
 ## How the sheet is read

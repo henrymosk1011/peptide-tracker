@@ -183,6 +183,8 @@ function loadBackend(spreadsheet, opts = {}) {
         return d.toISOString().slice(0, 10);
       },
       getUuid: () => require('crypto').randomUUID(),
+      Charset: { UTF_8: 'UTF_8' },
+      base64EncodeWebSafe: (text) => Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     },
     ContentService: {
       MimeType: { JSON: 'application/json' },

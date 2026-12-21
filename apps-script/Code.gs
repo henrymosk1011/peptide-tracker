@@ -18,6 +18,12 @@
 /** Where the phone app is hosted. Used to build the connect link and QR code. */
 var PT_APP_URL = 'https://peptide-tracker-dun.vercel.app/';
 
+/**
+ * Only needed when "Connect my phone" will not open: paste the Web app URL
+ * (it ends in /exec) between the quotes, save, then run ptPrintLink.
+ */
+var PT_WEBAPP_URL = '';
+
 var PT_KEY_PROP = 'PT_APP_KEY';
 var PT_URL_PROP = 'PT_WEBAPP_URL';
 var PT_PAST_DAYS = 120;
@@ -60,15 +66,29 @@ function ptSaveUrl(url) {
   return url;
 }
 
+/**
+ * The connect link without the dialog. Run it from the Apps Script editor
+ * (pick ptPrintLink in the toolbar, click Run) and read the Execution log.
+ */
+function ptPrintLink() {
+  var url = String(PT_WEBAPP_URL ||
+    PropertiesService.getScriptProperties().getProperty(PT_URL_PROP) || '').trim();
+  if (!/^https:\/\/script\.google\.com\/.+\/exec$/.test(url)) {
+    Logger.log('Paste your Web app URL (it ends in /exec) between the quotes of ' +
+      'PT_WEBAPP_URL near the top of this file, save, and run ptPrintLink again.');
+    return '';
+  }
+  var code = Utilities.base64EncodeWebSafe(
+    JSON.stringify({ u: url, k: ptGetKey_() }), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  var link = PT_APP_URL + '#c=' + code;
+  Logger.log('Open this link on your iPhone. It holds your app key, so treat it like a password:');
+  Logger.log(link);
+  return link;
+}
+
 function ptShowConnect() {
   var props = PropertiesService.getScriptProperties();
-  var url = props.getProperty(PT_URL_PROP) || '';
-  if (!url) {
-    try {
-      var guess = ScriptApp.getService().getUrl() || '';
-      if (/\/exec$/.test(guess)) url = guess;
-    } catch (err) { /* not deployed yet */ }
-  }
+  var url = PT_WEBAPP_URL || props.getProperty(PT_URL_PROP) || '';
   var cfg = JSON.stringify({ url: url, key: ptGetKey_(), app: PT_APP_URL })
     .replace(/</g, '\\u003c');
   var html = '<!DOCTYPE html><html><head><base target="_blank"><style>' +
