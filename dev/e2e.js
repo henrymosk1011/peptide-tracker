@@ -81,9 +81,14 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     style: document.querySelector('.strip .days').getAttribute('style') || '' }));
   step('swiping the week row moves a week at a time and keeps the chosen weekday', async () => {
     assert.deepEqual(await strip(), { first: day(-6), on: day(0), n: 7, title: 'Today', style: '' });
+    const tops = () => page.evaluate(() => ['.strip', '.daily', '.doses'].map((q) => Math.round(document.querySelector(q).getBoundingClientRect().top + window.scrollY)));
+    const home = await tops();
     await swipe(150); // finger moves right: the week before
     let s = await strip();
     assert.equal(s.first, day(-13)); assert.equal(s.on, day(-7)); assert.equal(s.title, 'Thu, Jun 6');
+    // "Back to today" shows without pushing anything down
+    assert.equal(await page.locator('.back').count(), 1);
+    assert.deepEqual((await tops()).slice(0, 2), home.slice(0, 2));
     await shot('01d-week-before');
     // tapping a day in that week keeps the same week on screen
     await page.locator(`.sday[data-date="${day(-10)}"]`).tap();
@@ -111,7 +116,16 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     assert.equal(s.on, day(18)); assert.equal(s.first, day(15));
     for (let i = 0; i < 3; i++) await swipe(150);
     assert.equal((await strip()).on, day(-3));
-    await page.locator(`.sday[data-date="${day(0)}"]`).tap();
+    // yesterday keeps its date in the line under the title, next to the button
+    await page.locator(`.sday[data-date="${day(-1)}"]`).tap();
+    await page.waitForFunction(() => document.querySelector('h1').textContent === 'Yesterday');
+    assert.equal(await page.locator('.top p span').textContent(), 'Wed, Jun 12');
+    assert.deepEqual((await tops()).slice(0, 2), home.slice(0, 2));
+    await shot('01e-yesterday');
+    await page.locator('.back').tap();
+    await page.waitForFunction(() => document.querySelector('h1').textContent === 'Today');
+    assert.equal(await page.locator('.back').count(), 0);
+    assert.deepEqual(await tops(), home);
     s = await strip();
     assert.equal(s.on, day(0)); assert.equal(s.first, day(-6)); assert.equal(s.title, 'Today'); assert.equal(s.n, 7);
   });
@@ -393,7 +407,7 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     assert.equal(shown('NAD+', day(-2), 'Time'), '9:05 AM');
     assert.equal(shown('NAD+', day(-2), 'Taken?'), 'TRUE');
     assert.ok(had === 'TRUE' || had === '' || had === 'FALSE');
-    await page.locator('.jump').click();
+    await page.locator('.back').click();
     assert.equal(await page.locator('h1').textContent(), 'Today');
   });
 

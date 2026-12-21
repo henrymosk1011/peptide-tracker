@@ -590,12 +590,14 @@
     const rest = anyPlan ? all.filter((t) => !isDue(t)) : [];
     const sub = date === today && inLateNight() ? `${fmtDay(date)} · late night` : fmtDay(date);
     const title = relDay(date) === fmtDay(date) ? fmtDay(date) : relDay(date);
+    // "Back to today" lives in the line under the title, which is always there, so
+    // moving between days and weeks never pushes the rest of the page down.
+    const back = date === today ? '' : `<button class="back${date > today ? ' fwd' : ''}" data-act="date" data-date="${today}">${date > today ? I.left : ''}Back to today${date < today ? I.right : ''}</button>`;
     return `<header class="top">
-        <div class="h-text"><h1>${esc(title)}</h1><p>${title === fmtDay(date) ? '&nbsp;' : esc(sub)}</p></div>
+        <div class="h-text"><h1>${esc(title)}</h1><p>${title === fmtDay(date) ? '' : `<span>${esc(sub)}</span>`}${back}</p></div>
         <div class="h-tools">${netHTML()}<button class="icon-btn" data-act="settings" aria-label="Settings">${I.gear}</button></div>
       </header>
       ${stripHTML()}
-      ${date !== today ? `<button class="jump" data-act="date" data-date="${today}">Back to today</button>` : ''}
       ${state.net === 'error' ? `<div class="banner bad">${esc(errorText())}</div>` : ''}
       ${dailyHTML()}
       ${main.length ? `<h2>${date === today ? 'Doses' : 'Doses that day'}</h2>` : ''}

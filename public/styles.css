@@ -40,7 +40,12 @@ h1, h2, h3, p { margin: 0; }
 .top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .h-text { min-width: 0; }
 .top h1 { font-size: 34px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; }
-.top p { color: var(--muted); font-size: 14px; margin-top: 3px; }
+.top p { color: var(--muted); font-size: 14px; margin-top: 4px; min-height: 26px; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+.back { position: relative; height: 26px; padding: 0 5px 0 11px; border-radius: 13px; background: var(--card-3); color: var(--text); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 1px; flex: none; }
+.back.fwd { padding: 0 11px 0 5px; }
+.back svg { width: 15px; height: 15px; color: var(--muted); }
+.back::after { content: ""; position: absolute; inset: -12px -16px; } /* a bigger target for a thumb than the pill itself */
+.back:active { background: #3a3a43; }
 .h-tools { display: flex; align-items: center; gap: 6px; padding-top: 4px; flex: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
 .icon-btn:active { background: var(--card-2); }
@@ -73,7 +78,6 @@ h1, h2, h3, p { margin: 0; }
 .sday.on .dots i { box-shadow: 0 0 0 1px var(--text); }
 .sday:active { background: var(--card-2); }
 .sday.on:active { background: #d9d9de; }
-.jump { display: block; margin: -4px auto 14px; padding: 9px 16px; border-radius: 18px; background: var(--card-2); font-size: 14px; font-weight: 600; }
 
 /* cards */
 .card { background: var(--card); border-radius: var(--r); padding: 14px; }
