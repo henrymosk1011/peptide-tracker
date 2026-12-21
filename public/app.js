@@ -29,7 +29,7 @@
     conn: load(LS.conn, null),
     data: null,
     outbox: load(LS.outbox, []).map((w) => Object.assign(w, { sending: false })),
-    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true, siteFlip: false }, load(LS.prefs, {})),
+    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true, siteSame: false }, load(LS.prefs, {})),
     view: 'today',
     date: null,
     hist: 'all',
@@ -250,9 +250,9 @@
       f.bacWater = withUnit(Math.round(num(f.vialSize) * habit.ratio) / 100, 'mL');
       reasons.push(`Assumed ${f.bacWater} of water (${fmtNum(habit.ratio, 2)} units per mg${habit.known ? ', like your last doses' : ''}). Change it if this vial is different.`);
     }
-    // A site already written on this day's row in the sheet wins. Otherwise the last
-    // one used, or its other side when the setting asks for that.
-    f.site = row.site ? normSite(row.site) : state.prefs.siteFlip ? flipSite(lv.site) : normSite(lv.site);
+    // A site already written on this day's row in the sheet wins. Otherwise the other
+    // side from last time, or the same site again when the setting asks for that.
+    f.site = row.site ? normSite(row.site) : state.prefs.siteSame ? normSite(lv.site) : flipSite(lv.site);
     const sameMix = same(f.dose, normDose(lv.dose || '')) && same(f.vialSize, normAmount(lv.vialSize, 'mg')) &&
       same(f.bacWater, normAmount(lv.bacWater, 'mL'));
     f.units = row.units || (sameMix && lv.units ? lv.units : autoUnits(tab, date, f));
@@ -941,7 +941,7 @@
         ${field('A new day starts at', `<div class="seg">${hours}</div><p class="fine">A dose logged before this hour goes on the night before, the way your sheet already does it.</p>`)}
         ${field('One-tap logging', `<div class="seg"><button class="${p.oneTap ? 'on' : ''}" data-act="onetap" data-v="1">On</button><button class="${!p.oneTap ? 'on' : ''}" data-act="onetap" data-v="0">Off</button></div>
           <p class="fine">On: the round button logs the dose shown on the card right away. Off: it opens the details first.</p>`)}
-        ${field('Injection site suggestion', `<div class="seg"><button class="${!p.siteFlip ? 'on' : ''}" data-act="siteflip" data-v="0">Same as last</button><button class="${p.siteFlip ? 'on' : ''}" data-act="siteflip" data-v="1">Opposite side</button></div>
+        ${field('Injection site suggestion', `<div class="seg"><button class="${!p.siteSame ? 'on' : ''}" data-act="sitepick" data-v="flip">Opposite side</button><button class="${p.siteSame ? 'on' : ''}" data-act="sitepick" data-v="same">Same as last</button></div>
           <p class="fine">The site the app picks for the next dose. Each card shows the last site used either way.</p>`)}
         ${tabs().length ? field('Dot colors', `<div class="stack">${colorsHTML()}</div><p class="fine">Saved on this phone only. Your sheet is not changed.</p>`) : ''}
         ${field('Sheet', `<p class="fine">Last synced ${esc(when)}.${state.outbox.length ? ` ${state.outbox.length} change${state.outbox.length === 1 ? '' : 's'} waiting to send.` : ''}</p>
@@ -1119,7 +1119,7 @@
 
     rollover(el) { state.prefs.rollover = +el.dataset.h; save(LS.prefs, state.prefs); state.date = logicalToday(); renderSheet(); render(); },
     onetap(el) { state.prefs.oneTap = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
-    siteflip(el) { state.prefs.siteFlip = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
+    sitepick(el) { state.prefs.siteSame = el.dataset.v === 'same'; save(LS.prefs, state.prefs); renderSheet(); render(); },
     'color-open'(el) { state.sheet.colorTab = state.sheet.colorTab === el.dataset.tab ? null : el.dataset.tab; renderSheet(); },
     'color-set'(el) { setColor(el.dataset.tab, el.dataset.hex); renderSheet(); },
     async copy(el) {
