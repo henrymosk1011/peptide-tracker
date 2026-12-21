@@ -287,6 +287,8 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await page.locator('#conn-code').fill(srv.link);
     await page.locator('[data-act="connect"]').click();
     await page.waitForSelector('.dose');
+    // A pasted link ends up in the address bar, so Add to Home Screen carries it.
+    assert.equal(await page.evaluate(() => location.href), srv.link);
     await shot('11-setup-done');
   });
 

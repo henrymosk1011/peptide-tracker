@@ -689,6 +689,14 @@
     } catch (e) { /* not a connect code */ }
     return null;
   }
+  // Also covers a link that was pasted instead of scanned: without it the home
+  // screen app, which has its own storage, would start unconnected.
+  function keepLinkInAddress() {
+    const shown = parseConn(location.hash);
+    if (!state.conn || (shown && shown.u === state.conn.u && shown.k === state.conn.k)) return;
+    const code = btoa(JSON.stringify({ u: state.conn.u, k: state.conn.k })).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    history.replaceState(null, '', location.pathname + '#c=' + code);
+  }
   async function connect(conn, fromLink) {
     const prev = state.conn;
     state.conn = conn;
@@ -696,6 +704,7 @@
       const res = await api({ action: 'ping' });
       if (fromLink && prev && prev.u !== conn.u && !confirm(`Switch this phone to the sheet “${res.name}”?`)) { state.conn = prev; return false; }
       save(LS.conn, conn);
+      if (!(navigator.standalone || matchMedia('(display-mode: standalone)').matches)) keepLinkInAddress();
       state.data = null; state.outbox = []; save(LS.outbox, []); localStorage.removeItem(LS.cache);
       state.net = 'syncing';
       render();
@@ -1115,6 +1124,7 @@
     // In Safari the link stays in the address bar so "Add to Home Screen" carries
     // it into the installed app, which keeps its own separate storage.
     if (fromHash && standalone) history.replaceState(null, '', location.pathname);
+    if (!standalone) keepLinkInAddress();
     render();
     if (fromHash && (!state.conn || state.conn.u !== fromHash.u || state.conn.k !== fromHash.k)) {
       try { await connect(fromHash, true); } catch (err) { if (!state.conn) { render(); const e = $('#conn-err'); if (e) e.textContent = err.api ? 'That connect link did not work. Make a fresh one from the sheet menu.' : connectFailText(err); } }
