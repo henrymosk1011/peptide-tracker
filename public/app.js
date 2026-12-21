@@ -83,10 +83,6 @@
   const normSite = (s) => String(s || '').trim().replace(/\s+/g, ' ')
     .replace(/\bri?g[th]+t\b/i, 'Right').replace(/\ble?ft\b/i, 'Left')
     .replace(/\b[a-z]/g, (c) => c.toUpperCase());
-  const flipSite = (s) => {
-    const n = normSite(s);
-    return /^Left\b/.test(n) ? n.replace(/^Left/, 'Right') : /^Right\b/.test(n) ? n.replace(/^Right/, 'Left') : n;
-  };
   const normDose = (s) => {
     const n = num(s);
     return isNaN(n) ? String(s || '').trim() : withUnit(n, unitOf(s, 'mg'));
@@ -250,7 +246,8 @@
       f.bacWater = withUnit(Math.round(num(f.vialSize) * habit.ratio) / 100, 'mL');
       reasons.push(`Assumed ${f.bacWater} of water (${fmtNum(habit.ratio, 2)} units per mg${habit.known ? ', like your last doses' : ''}). Change it if this vial is different.`);
     }
-    f.site = row.site ? normSite(row.site) : flipSite(lv.site);
+    // A site already written on this day's row in the sheet wins; otherwise repeat the last one used.
+    f.site = normSite(row.site || lv.site);
     const sameMix = same(f.dose, normDose(lv.dose || '')) && same(f.vialSize, normAmount(lv.vialSize, 'mg')) &&
       same(f.bacWater, normAmount(lv.bacWater, 'mL'));
     f.units = row.units || (sameMix && lv.units ? lv.units : autoUnits(tab, date, f));

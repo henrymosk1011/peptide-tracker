@@ -57,6 +57,30 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await shot('01-today');
   });
 
+  step('the injection site defaults to the last one used for that peptide', async () => {
+    let checked = 0;
+    for (const name of ['GLP', 'NAD+', 'DSIP', 'GHK-Cu', 'Tesamorelin', 'AHK-Cu']) {
+      if (shown(name, day(0), 'Taken?') === 'TRUE') continue;
+      const planned = shown(name, day(0), 'Injection Site');
+      let last = '';
+      for (let back = 1; back < 60 && !last; back++) {
+        let taken = '';
+        try { taken = shown(name, day(-back), 'Taken?'); } catch (e) { break; }
+        if (taken === 'TRUE') last = shown(name, day(-back), 'Injection Site');
+      }
+      if (planned || !last) continue; // a site typed into today's row is covered by the typo test below
+      await page.locator(`.dose[data-tab="${name}"]`).click();
+      await page.waitForSelector('.sheet');
+      const sel = page.locator('.site-grid .opt.on, .s-body .chips .opt.on');
+      assert.equal(await sel.count(), 1, name + ' has one site selected');
+      assert.equal(await sel.getAttribute('data-v'), last, name + ' repeats its last site');
+      checked++;
+      await page.locator('button[data-act="close"]').click();
+      await page.waitForFunction(() => !document.querySelector('.sheet'));
+    }
+    assert.ok(checked >= 2, 'checked ' + checked + ' peptides');
+  });
+
   step('one tap logs a due dose with the right values; undo puts the row back', async () => {
     const before = ['Time', 'Dosage', 'Units', 'Taken?', 'Injection Site', 'Vial #'].map((l) => shown('Tesamorelin', day(0), l));
     assert.equal(before[3], 'FALSE');
