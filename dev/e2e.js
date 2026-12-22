@@ -147,6 +147,74 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
     await page.locator('button[data-act="close"]').click();
     await page.waitForFunction(() => !document.querySelector('.sheet'));
   };
+  step('press, hold and drag puts the dose cards in a new order, on this phone only', async () => {
+    const names = () => page.evaluate(() => [...document.querySelectorAll('.doses')[0].children].map((c) => c.dataset.tab));
+    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('pt.prefs')).order || []);
+    // a finger on the nth card: rest (or not), move by dy, lift
+    const touchDrag = async (n, dy, holdMs, shotName) => {
+      await page.evaluate((i) => { const c = document.querySelectorAll('.doses')[0].children[i]; window.scrollTo(0, c.getBoundingClientRect().top + window.scrollY - 150); }, n);
+      const box = await page.locator('.doses').first().locator('.dose').nth(n).boundingBox();
+      const x = box.x + 90, y = box.y + box.height / 2;
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await page.waitForTimeout(holdMs);
+      for (let i = 1; i <= 10; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + (dy * i) / 10 }] }); await page.waitForTimeout(16); }
+      await page.waitForTimeout(120);
+      if (shotName) await shot(shotName);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+      await page.waitForTimeout(450);
+      return box;
+    };
+    const start = await names();
+    assert.ok(start.length >= 3, 'needs three cards in the list: ' + start);
+    const n = writes().length, calls = srv.control.calls.length;
+    // a plain swipe over the cards scrolls the page and moves nothing
+    const y0 = await page.evaluate(() => { window.scrollTo(0, 0); return window.scrollY; });
+    await touchDrag(0, -160, 0);
+    assert.deepEqual(await names(), start);
+    assert.deepEqual(await saved(), []);
+    assert.equal(y0, 0);
+    // resting on a card and lifting without moving changes nothing and does not open it
+    await touchDrag(0, 0, 600);
+    assert.deepEqual(await names(), start);
+    assert.deepEqual(await saved(), []);
+    assert.equal(await page.locator('.sheet').count(), 0);
+    // hold the first card, drag it below the second
+    const box = await page.locator('.doses').first().locator('.dose').nth(0).boundingBox();
+    const second = await page.locator('.doses').first().locator('.dose').nth(1).boundingBox();
+    await touchDrag(0, second.height / 2 + box.height / 2 + 30, 600, '01f-dragging');
+    const want = [start[1], start[0], ...start.slice(2)];
+    assert.deepEqual(await names(), want);
+    assert.equal(await page.locator('.sheet').count(), 0, 'setting a card down must not open it');
+    assert.equal(await page.locator('.dose.lift, .dose.drop, .doses.sorting').count(), 0);
+    assert.deepEqual((await saved()).filter((x) => start.includes(x)), want);
+    // drag the last card to the top
+    const lastBox = await page.locator('.doses').first().locator('.dose').nth(start.length - 1).boundingBox();
+    await touchDrag(start.length - 1, -(lastBox.height * start.length + 400), 600);
+    const want2 = [want[want.length - 1], ...want.slice(0, -1)];
+    assert.deepEqual(await names(), want2);
+    await shot('01g-reordered');
+    // nothing was sent to the sheet, and a tap still opens the card
+    assert.equal(writes().length, n);
+    assert.equal(srv.control.calls.length, calls);
+    await page.locator('.doses').first().locator('.dose .d-name').first().tap();
+    await page.waitForSelector('.sheet');
+    await page.locator('button[data-act="close"]').click();
+    // the order survives a restart and another day
+    await page.reload();
+    await page.waitForSelector('.dose'); await settle();
+    assert.deepEqual(await names(), want2);
+    // Settings puts the sheet's order back
+    await page.locator('[data-act="settings"]').click();
+    await page.locator('[data-act="order-reset"]').click();
+    assert.equal(await page.locator('[data-act="order-reset"]').count(), 0);
+    await page.locator('button[data-act="close"]').click();
+    assert.deepEqual(await names(), start);
+    assert.deepEqual(await saved(), []);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  });
+
   step('the app suggests the opposite side from last time and shows the last site on the card', async () => {
     let checked = 0;
     for (const name of ['GLP', 'NAD+', 'DSIP', 'GHK-Cu', 'Tesamorelin', 'AHK-Cu']) {
@@ -528,8 +596,9 @@ const day = (offset) => { const d = new Date(NOON); d.setDate(d.getDate() + offs
   for (const [name, fn] of steps) {
     try { await fn(); console.log('  ok  ' + name); } catch (err) {
       failed++;
-      console.log('FAIL  ' + name + '\n      ' + String(err.stack || err).split('\n').slice(0, 5).join('\n      '));
+      console.log('FAIL  ' + name + '\n      ' + String(err.stack || err).split('\n').slice(0, process.env.BAIL ? 30 : 5).join('\n      '));
       if (SHOTS && page) await page.screenshot({ path: path.join(SHOTS, 'fail-' + steps.findIndex((s) => s[0] === name) + '.png') }).catch(() => {});
+      if (process.env.BAIL) break;
     }
   }
   if (problems.length) { failed++; console.log('Browser errors:\n  ' + [...new Set(problems)].join('\n  ')); }

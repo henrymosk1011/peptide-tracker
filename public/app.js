@@ -29,7 +29,7 @@
     conn: load(LS.conn, null),
     data: null,
     outbox: load(LS.outbox, []).map((w) => Object.assign(w, { sending: false })),
-    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true, siteSame: false }, load(LS.prefs, {})),
+    prefs: Object.assign({ rollover: 5, oneTap: true, colors: {}, range: 90, hint: true, siteSame: false, order: [] }, load(LS.prefs, {})),
     view: 'today',
     date: null,
     hist: 'all',
@@ -124,6 +124,13 @@
     return data;
   }
   const tabs = () => (state.data ? state.data.tabs : []);
+  // The dose cards in the order chosen on this phone (press, hold and drag a card).
+  // Peptides that were never placed keep the sheet's order, after the placed ones.
+  const orderedTabs = () => {
+    const order = Array.isArray(state.prefs.order) ? state.prefs.order : [];
+    const at = (t) => { const i = order.indexOf(t.name); return i < 0 ? Infinity : i; };
+    return tabs().map((t, i) => [t, i]).sort((a, b) => (at(a[0]) === at(b[0]) ? a[1] - b[1] : at(a[0]) - at(b[0]))).map((x) => x[0]);
+  };
   const tabBy = (name) => tabs().find((t) => t.name === name);
   // A colour is either a slot in PALETTE (given automatically) or a hex the user picked.
   const isHex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
@@ -421,8 +428,11 @@
   };
 
   /* ---------------------------------------------------------- render */
+  let lift = null; // the dose card being dragged to a new place, if any
   function render() {
     const app = $('#app');
+    // A card is being dragged: rebuilding the page now would drop it. Catch up after.
+    if (lift) { lift.stale = true; return; }
     if (!state.conn) { app.innerHTML = setupHTML(); return; }
     if (!state.data) {
       app.innerHTML = `<div class="boot"><div class="spinner"></div><p>${state.net === 'offline' ? 'No connection. Trying again…'
@@ -585,7 +595,7 @@
 
   function todayHTML() {
     const date = state.date, today = logicalToday();
-    const all = tabs();
+    const all = orderedTabs();
     const isDue = (t) => { const v = rowV(t, date); return v.taken || v.peptide || v.dose; };
     const anyPlan = all.some(isDue);
     const main = anyPlan ? all.filter(isDue) : all;
@@ -978,6 +988,8 @@
           <p class="fine">On: the round button logs the dose shown on the card right away. Off: it opens the details first.</p>`)}
         ${field('Injection site suggestion', `<div class="seg"><button class="${!p.siteSame ? 'on' : ''}" data-act="sitepick" data-v="flip">Opposite side</button><button class="${p.siteSame ? 'on' : ''}" data-act="sitepick" data-v="same">Same as last</button></div>
           <p class="fine">The site the app picks for the next dose. Each card shows the last site used either way.</p>`)}
+        ${tabs().length > 1 ? field('Dose order', `<p class="fine">On the main page, press and hold a dose, then drag it up or down. Saved on this phone only. Your sheet is not changed.</p>
+          ${(p.order || []).length ? '<div class="stack"><button class="row-btn" data-act="order-reset"><span>Back to the sheet\'s order</span></button></div>' : ''}`) : ''}
         ${tabs().length ? field('Dot colors', `<div class="stack">${colorsHTML()}</div><p class="fine">Saved on this phone only. Your sheet is not changed.</p>`) : ''}
         ${field('Sheet', `<p class="fine">Last synced ${esc(when)}.${state.outbox.length ? ` ${state.outbox.length} change${state.outbox.length === 1 ? '' : 's'} waiting to send.` : ''}</p>
           <div class="stack"><button class="row-btn" data-act="sync"><span>Sync now</span></button>
@@ -1154,6 +1166,7 @@
 
     rollover(el) { state.prefs.rollover = +el.dataset.h; save(LS.prefs, state.prefs); state.date = logicalToday(); renderSheet(); render(); },
     onetap(el) { state.prefs.oneTap = el.dataset.v === '1'; save(LS.prefs, state.prefs); renderSheet(); render(); },
+    'order-reset'() { state.prefs.order = []; save(LS.prefs, state.prefs); renderSheet(); render(); },
     sitepick(el) { state.prefs.siteSame = el.dataset.v === 'same'; save(LS.prefs, state.prefs); renderSheet(); render(); },
     'color-open'(el) { state.sheet.colorTab = state.sheet.colorTab === el.dataset.tab ? null : el.dataset.tab; renderSheet(); },
     'color-set'(el) { setColor(el.dataset.tab, el.dataset.hex); renderSheet(); },
@@ -1255,7 +1268,116 @@
   };
   document.addEventListener('pointerup', (ev) => endDrag(ev, false));
   document.addEventListener('pointercancel', (ev) => endDrag(ev, true));
+  /* ------------------------------------------- reorder the dose cards */
+  // Press and hold a card, then drag it up or down. Only the order on this phone
+  // changes; nothing is sent to the sheet. A quick touch still scrolls or taps.
+  const HOLD_MS = 380, HOLD_SLOP = 9;
+  let hold = null, eatClick = false;
+  const holdStop = () => { if (hold) { clearTimeout(hold.timer); hold = null; } };
+  function holdStart(el, x, y, touch) {
+    holdStop();
+    if (lift || state.sheet || state.pad || el.parentNode.children.length < 2) return;
+    hold = { el, x, y, touch, timer: setTimeout(() => { const h = hold; hold = null; if (h && h.el.isConnected) liftStart(h); }, HOLD_MS) };
+  }
+  function liftStart(h) {
+    const el = h.el;
+    lift = { el, cont: el.parentNode, touch: h.touch, y: h.y, startPage: h.y + window.scrollY, startTop: el.offsetTop, stale: false, raf: 0 };
+    el.classList.add('lift');
+    lift.cont.classList.add('sorting');
+    const tick = () => { if (!lift) return; liftScroll(); lift.raf = requestAnimationFrame(tick); };
+    lift.raf = requestAnimationFrame(tick);
+  }
+  // Slide a neighbour into the gap the dragged card left behind.
+  function glide(el, from) {
+    const d = from - el.offsetTop;
+    if (!d) return;
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${d}px)`;
+    void el.offsetHeight;
+    el.style.transition = 'transform 0.18s ease';
+    el.style.transform = '';
+  }
+  function liftMove(y) {
+    if (!lift) return;
+    lift.y = y;
+    const { el, cont } = lift;
+    const first = cont.firstElementChild, last = cont.lastElementChild;
+    // where the card should sit, kept inside its own list
+    let top = lift.startTop + (y + window.scrollY - lift.startPage);
+    top = Math.max(first.offsetTop - 14, Math.min(last.offsetTop + last.offsetHeight - el.offsetHeight + 14, top));
+    const mid = top + el.offsetHeight / 2;
+    for (;;) {
+      const next = el.nextElementSibling, prev = el.previousElementSibling;
+      if (next && mid > next.offsetTop + next.offsetHeight / 2) { const from = next.offsetTop; cont.insertBefore(next, el); glide(next, from); }
+      else if (prev && mid < prev.offsetTop + prev.offsetHeight / 2) { const from = prev.offsetTop; cont.insertBefore(el, prev); glide(prev, from); }
+      else break;
+    }
+    el.style.transform = `translateY(${(top - el.offsetTop).toFixed(1)}px)`;
+  }
+  // Near the top or bottom of the screen the page scrolls under the finger.
+  function liftScroll() {
+    const zone = 96, y = lift.y, bottom = window.innerHeight - 84;
+    const push = y < zone ? -(zone - y) : y > bottom - zone ? y - (bottom - zone) : 0;
+    if (!push) return;
+    const before = window.scrollY;
+    window.scrollBy(0, Math.max(-16, Math.min(16, push / 6)));
+    if (window.scrollY !== before) liftMove(y);
+  }
+  function liftEnd(cancelled) {
+    if (!lift) return;
+    const l = lift;
+    cancelAnimationFrame(l.raf);
+    if (!cancelled) {
+      // the cards of this list, in their new places, among all the peptides
+      const names = [...l.cont.children].map((c) => c.dataset.tab), mine = new Set(names);
+      let i = 0;
+      const order = orderedTabs().map((t) => (mine.has(t.name) ? names[i++] : t.name));
+      const changed = order.some((n, k) => n !== orderedTabs()[k].name);
+      if (changed) { state.prefs.order = order; save(LS.prefs, state.prefs); }
+    }
+    l.el.style.transition = 'transform 0.18s ease';
+    l.el.style.transform = '';
+    l.el.classList.remove('lift');
+    l.el.classList.add('drop');
+    setTimeout(() => { lift = null; l.cont.classList.remove('sorting'); render(); }, cancelled ? 0 : 190);
+  }
+  document.addEventListener('touchstart', (ev) => {
+    const el = ev.touches.length === 1 && ev.target.closest && ev.target.closest('.doses > .dose');
+    if (el) holdStart(el, ev.touches[0].clientX, ev.touches[0].clientY, true); else { holdStop(); if (lift && lift.touch) liftEnd(false); }
+  }, { passive: true });
+  document.addEventListener('touchmove', (ev) => {
+    const t = ev.touches[0];
+    if (lift && lift.touch) { if (ev.cancelable) ev.preventDefault(); liftMove(t.clientY); return; }
+    if (hold && (Math.abs(t.clientX - hold.x) > HOLD_SLOP || Math.abs(t.clientY - hold.y) > HOLD_SLOP)) holdStop();
+  }, { passive: false });
+  const touchDone = (ev, cancelled) => {
+    holdStop();
+    if (!lift || !lift.touch) return;
+    if (ev.cancelable) ev.preventDefault(); // no tap on the card that was just set down
+    liftEnd(cancelled);
+  };
+  document.addEventListener('touchend', (ev) => touchDone(ev, false), { passive: false });
+  document.addEventListener('touchcancel', (ev) => touchDone(ev, true), { passive: false });
+  // The same with a mouse, for the laptop.
+  document.addEventListener('mousedown', (ev) => {
+    eatClick = false;
+    const el = ev.button === 0 && ev.target.closest && ev.target.closest('.doses > .dose');
+    if (el && !(hold && hold.touch) && !(lift && lift.touch)) holdStart(el, ev.clientX, ev.clientY, false);
+  });
+  document.addEventListener('mousemove', (ev) => {
+    if (lift && !lift.touch) { ev.preventDefault(); liftMove(ev.clientY); return; }
+    if (hold && !hold.touch && (Math.abs(ev.clientX - hold.x) > HOLD_SLOP || Math.abs(ev.clientY - hold.y) > HOLD_SLOP)) holdStop();
+  });
+  document.addEventListener('mouseup', () => {
+    if (hold && !hold.touch) holdStop();
+    if (lift && !lift.touch) { eatClick = true; liftEnd(false); }
+  });
+  // A long press must not open the system menu or select the card's text.
+  document.addEventListener('contextmenu', (ev) => { if (ev.target.closest && ev.target.closest('.doses > .dose')) ev.preventDefault(); });
+
   document.addEventListener('click', (ev) => {
+    if (eatClick) { eatClick = false; ev.preventDefault(); return; }
+    if (lift) { ev.preventDefault(); return; }
     if (justDragged && ev.target.closest('.strip')) { justDragged = false; ev.preventDefault(); return; }
     const el = ev.target.closest('[data-act]');
     if (!el || el.disabled) return;
